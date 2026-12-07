@@ -45,4 +45,8 @@ class MahasiswaViewModel(
             repository.deleteMahasiswa(mahasiswa)
         }
     }
+
+    suspend fun saveMahasiswa(mahasiswa: MahasiswaEntity) {
+        repository.insertMahasiswa(mahasiswa)
+    }
 }
