@@ -24,8 +24,8 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -37,6 +37,8 @@ import java.util.UUID
 
 private val warnaBiru = Color(0xFF0875DF)
 private val warnaTeks = Color(0xFF4B6689)
+private val warnaBiruMuda = Color(0xFFEAF4FD)
+private val warnaAbu = Color(0xFF71849A)
 
 private val pilihanRole = listOf(
     "Project Manager",
@@ -80,11 +82,12 @@ fun ProfilScreen(
             roleKedua = mahasiswa!!.roleKedua
             portfolioPath = mahasiswa!!.portfolioUri
             fotoPath = mahasiswa!!.fotoProfilUri
+
             dataSudahDimuat = true
         }
     }
 
-    // Pemilih foto profil
+    // PEMILIH FOTO PROFIL
     val pemilihFoto = rememberLauncherForActivityResult(
         ActivityResultContracts.OpenDocument()
     ) { uri: Uri? ->
@@ -113,7 +116,7 @@ fun ProfilScreen(
         }
     }
 
-    // Pemilih dokumen PDF
+    // PEMILIH DOKUMEN PDF
     val pemilihPDF = rememberLauncherForActivityResult(
         ActivityResultContracts.OpenDocument()
     ) { uri: Uri? ->
@@ -148,13 +151,17 @@ fun ProfilScreen(
         }
     }
 
+    // LOADING DATA MAHASISWA
     if (mahasiswa == null) {
         Box(
-            modifier = Modifier.fillMaxSize(),
+            modifier = Modifier
+                .fillMaxSize()
+                .background(Color.White),
             contentAlignment = Alignment.Center
         ) {
             CircularProgressIndicator(color = warnaBiru)
         }
+
         return
     }
 
@@ -163,7 +170,8 @@ fun ProfilScreen(
             .fillMaxSize()
             .background(Color.White)
     ) {
-        // HEADER
+
+        // HEADER BIRU
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -173,14 +181,19 @@ fun ProfilScreen(
             verticalAlignment = Alignment.CenterVertically
         ) {
             IconButton(
-                onClick = { navController.popBackStack() }
+                onClick = {
+                    navController.popBackStack()
+                }
             ) {
                 Icon(
                     imageVector = Icons.Default.ArrowBack,
                     contentDescription = "Kembali",
-                    tint = Color.White
+                    tint = Color.White,
+                    modifier = Modifier.size(30.dp)
                 )
             }
+
+            Spacer(modifier = Modifier.width(8.dp))
 
             Text(
                 text = "Profil & Pilih Peran",
@@ -197,14 +210,15 @@ fun ProfilScreen(
                 .fillMaxWidth()
                 .verticalScroll(rememberScrollState())
                 .padding(horizontal = 24.dp)
-                .padding(top = 28.dp, bottom = 24.dp),
+                .padding(top = 28.dp, bottom = 28.dp),
             verticalArrangement = Arrangement.spacedBy(24.dp)
         ) {
-            // FOTO DAN IDENTITAS
+
+            // FOTO DAN IDENTITAS MAHASISWA
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(bottom = 20.dp),
+                    .padding(bottom = 16.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(18.dp)
             ) {
@@ -218,7 +232,7 @@ fun ProfilScreen(
                     modifier = Modifier
                         .size(100.dp)
                         .clip(CircleShape)
-                        .background(Color(0xFFEAF3FC))
+                        .background(warnaBiruMuda)
                         .clickable(enabled = !sudahSubmit) {
                             pemilihFoto.launch(arrayOf("image/*"))
                         },
@@ -240,7 +254,9 @@ fun ProfilScreen(
                     }
                 }
 
-                Column {
+                Column(
+                    modifier = Modifier.weight(1f)
+                ) {
                     Text(
                         text = nama.ifBlank { "Nama Mahasiswa" },
                         fontSize = 20.sp,
@@ -288,7 +304,9 @@ fun ProfilScreen(
             )
 
             // ROLE UTAMA
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Column(
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
                 LabelProfil("Role utama")
 
                 DropdownRoleProfil(
@@ -297,6 +315,7 @@ fun ProfilScreen(
                     enabled = !sudahSubmit,
                     onRoleSelected = {
                         roleUtama = it
+
                         if (roleKedua == it) {
                             roleKedua = ""
                         }
@@ -305,19 +324,27 @@ fun ProfilScreen(
             }
 
             // ROLE KEDUA
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Column(
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
                 LabelProfil("Role kedua")
 
                 DropdownRoleProfil(
                     selectedRole = roleKedua,
-                    options = pilihanRole.filter { it != roleUtama },
+                    options = pilihanRole.filter {
+                        it != roleUtama
+                    },
                     enabled = !sudahSubmit,
-                    onRoleSelected = { roleKedua = it }
+                    onRoleSelected = {
+                        roleKedua = it
+                    }
                 )
             }
 
             // PORTOFOLIO
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Column(
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
                 LabelProfil("Portofolio")
 
                 Row(
@@ -327,7 +354,9 @@ fun ProfilScreen(
                         .clip(RoundedCornerShape(14.dp))
                         .background(Color.White)
                         .clickable(enabled = !sudahSubmit) {
-                            pemilihPDF.launch(arrayOf("application/pdf"))
+                            pemilihPDF.launch(
+                                arrayOf("application/pdf")
+                            )
                         }
                         .padding(horizontal = 16.dp),
                     verticalAlignment = Alignment.CenterVertically,
@@ -338,7 +367,8 @@ fun ProfilScreen(
                             File(it).name
                         } ?: "Upload Portofolio PDF",
                         fontSize = 17.sp,
-                        color = warnaTeks
+                        color = warnaTeks,
+                        modifier = Modifier.weight(1f)
                     )
 
                     Icon(
@@ -346,14 +376,14 @@ fun ProfilScreen(
                         contentDescription = "Upload PDF",
                         tint = Color.White,
                         modifier = Modifier
-                            .size(30.dp)
+                            .size(32.dp)
                             .clip(RoundedCornerShape(8.dp))
                             .background(warnaBiru)
                             .padding(6.dp)
                     )
                 }
 
-                // Border portofolio
+                // BORDER INPUT PORTOFOLIO
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -362,6 +392,7 @@ fun ProfilScreen(
                 )
             }
 
+            // PESAN ERROR
             if (pesanError.isNotBlank()) {
                 Text(
                     text = pesanError,
@@ -370,10 +401,12 @@ fun ProfilScreen(
                 )
             }
 
+            // STATUS SUBMIT
             if (sudahSubmit) {
                 Text(
                     text = "Profil sudah dikirim dan tidak dapat diubah.",
-                    color = warnaBiru
+                    color = warnaBiru,
+                    fontSize = 14.sp
                 )
             }
 
@@ -384,8 +417,9 @@ fun ProfilScreen(
                         nama.isBlank() ->
                             pesanError = "Nama tidak boleh kosong."
 
-                        email.isBlank() || !android.util.Patterns.EMAIL_ADDRESS
-                            .matcher(email).matches() ->
+                        email.isBlank() ||
+                                !android.util.Patterns.EMAIL_ADDRESS
+                                    .matcher(email).matches() ->
                             pesanError = "Masukkan email yang valid."
 
                         angkatan.isBlank() ->
@@ -398,10 +432,12 @@ fun ProfilScreen(
                             pesanError = "Pilih Role Kedua."
 
                         roleUtama == roleKedua ->
-                            pesanError = "Role utama dan kedua harus berbeda."
+                            pesanError =
+                                "Role utama dan kedua harus berbeda."
 
                         portfolioPath == null ->
-                            pesanError = "Unggah portofolio PDF terlebih dahulu."
+                            pesanError =
+                                "Unggah portofolio PDF terlebih dahulu."
 
                         else -> {
                             mahasiswaViewModel.updateMahasiswa(
@@ -427,7 +463,8 @@ fun ProfilScreen(
                     .height(64.dp),
                 shape = RoundedCornerShape(14.dp),
                 colors = ButtonDefaults.buttonColors(
-                    containerColor = warnaBiru
+                    containerColor = warnaBiru,
+                    disabledContainerColor = Color(0xFFB9CDE0)
                 )
             ) {
                 Text(
@@ -457,7 +494,9 @@ private fun KolomInputProfil(
     onValueChange: (String) -> Unit,
     enabled: Boolean
 ) {
-    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+    Column(
+        verticalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
         LabelProfil(label)
 
         OutlinedTextField(
@@ -472,8 +511,10 @@ private fun KolomInputProfil(
             colors = OutlinedTextFieldDefaults.colors(
                 focusedBorderColor = warnaBiru,
                 unfocusedBorderColor = warnaBiru,
+                disabledBorderColor = Color(0xFFB9CDE0),
                 focusedTextColor = warnaTeks,
-                unfocusedTextColor = warnaTeks
+                unfocusedTextColor = warnaTeks,
+                disabledTextColor = warnaTeks
             )
         )
     }
@@ -486,11 +527,15 @@ private fun DropdownRoleProfil(
     enabled: Boolean,
     onRoleSelected: (String) -> Unit
 ) {
-    var expanded by remember { mutableStateOf(false) }
+    var expanded by remember {
+        mutableStateOf(false)
+    }
 
     Box {
         OutlinedButton(
-            onClick = { expanded = true },
+            onClick = {
+                expanded = true
+            },
             enabled = enabled,
             modifier = Modifier
                 .fillMaxWidth()
@@ -499,10 +544,16 @@ private fun DropdownRoleProfil(
             contentPadding = PaddingValues(horizontal = 16.dp),
             colors = ButtonDefaults.outlinedButtonColors(
                 contentColor = warnaTeks
+            ),
+            border = androidx.compose.foundation.BorderStroke(
+                1.dp,
+                warnaBiru
             )
         ) {
             Text(
-                text = selectedRole.ifBlank { "Pilih peran" },
+                text = selectedRole.ifBlank {
+                    "Pilih peran"
+                },
                 fontSize = 17.sp,
                 modifier = Modifier.weight(1f)
             )
@@ -515,12 +566,19 @@ private fun DropdownRoleProfil(
 
         DropdownMenu(
             expanded = expanded,
-            onDismissRequest = { expanded = false },
+            onDismissRequest = {
+                expanded = false
+            },
             modifier = Modifier.background(Color.White)
         ) {
             options.forEach { role ->
                 DropdownMenuItem(
-                    text = { Text(role) },
+                    text = {
+                        Text(
+                            text = role,
+                            color = warnaTeks
+                        )
+                    },
                     onClick = {
                         onRoleSelected(role)
                         expanded = false
@@ -538,7 +596,9 @@ private fun salinFileKeInternal(
 ): String {
     val namaFile = getNamaFile(context, uri)
 
-    val ekstensi = if (namaTujuan.endsWith(".pdf", ignoreCase = true)) {
+    val ekstensi = if (
+        namaTujuan.endsWith(".pdf", ignoreCase = true)
+    ) {
         "pdf"
     } else {
         namaFile.substringAfterLast(".", "jpg")
@@ -546,9 +606,13 @@ private fun salinFileKeInternal(
 
     val namaDasar = namaTujuan.substringBeforeLast(".")
 
-    val namaUnik = "${namaDasar}_${UUID.randomUUID()}.$ekstensi"
+    val namaUnik =
+        "${namaDasar}_${UUID.randomUUID()}.$ekstensi"
 
-    val fileTujuan = File(context.filesDir, namaUnik)
+    val fileTujuan = File(
+        context.filesDir,
+        namaUnik
+    )
 
     context.contentResolver.openInputStream(uri).use { input ->
         requireNotNull(input) {
