@@ -7,28 +7,25 @@ data class TeammatesDataDto(
     val teamId: Int,
 
     @SerializedName("team_type")
-    val teamType: String,
+    val teamType: String = "internal",
 
     @SerializedName("teammates")
-    val teammates: List<TeammateDto>
+    val teammates: List<TeammateDto> = emptyList()
 )
 
 data class TeammateDto(
     @SerializedName("user_id")
-    val userId: Int?,
-
-    @SerializedName("team_member_id")
-    val teamMemberId: Int,
+    val userId: Int,
 
     @SerializedName("name")
-    val name: String,
+    val name: String? = null,
 
     @SerializedName("email")
-    val email: String?,
+    val email: String? = null,
 
     @SerializedName("nim")
-    val nim: String?,
+    val nim: String? = null,
 
     @SerializedName("role")
-    val role: String?
+    val role: RoleSummaryDto? = null
 )

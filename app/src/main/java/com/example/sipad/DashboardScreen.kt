@@ -1,5 +1,6 @@
 package com.example.sipad
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
@@ -7,9 +8,11 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.Logout
 import androidx.compose.material.icons.filled.AddToQueue
 import androidx.compose.material.icons.filled.Assessment
 import androidx.compose.material.icons.filled.Brush
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Storage
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -20,11 +23,11 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.navigation.NavController
 import com.example.sipad.data.remote.dto.UserDto
-import kotlinx.coroutines.flow.first
 import kotlin.math.cos
 import kotlin.math.sin
 
@@ -34,6 +37,9 @@ private val SipadLightBlue = Color(0xFFEAF4FD)
 private val SipadGray = Color(0xFF71849A)
 private val SipadIsi = Color(0xFF3F4F63)
 private val SipadBungaMuda = Color(0xFF9CCBF4)
+private val SipadBorder = Color(0xFF83B9EF)
+private val SipadGreen = Color(0xFF308242)
+private val SipadAmber = Color(0xFFD97706)
 
 private data class RoleItem(
     val key: String,
@@ -41,7 +47,6 @@ private data class RoleItem(
     val icon: ImageVector
 )
 
-// Urutan role seperti pada desain dashboard.
 private val daftarRoleDashboard = listOf(
     RoleItem("UIUX", "UI/UX", Icons.Default.Brush),
     RoleItem("BE", "Backend", Icons.Default.Storage),
@@ -49,68 +54,67 @@ private val daftarRoleDashboard = listOf(
     RoleItem("PM", "Project Manager", Icons.Default.Assessment)
 )
 
-/** Menyeragamkan nama role (PM, Project Manager, UI/UX Designer, dst.). */
-private fun kunciRole(role: String): String {
-    val r = role.trim().lowercase()
-    return when {
-        r == "pm" || "project" in r || "manager" in r -> "PM"
-        "ui" in r || "ux" in r -> "UIUX"
-        r == "fe" || "front" in r -> "FE"
-        r == "be" || "back" in r -> "BE"
-        else -> r.uppercase()
-    }
-}
-
 @Composable
 fun DashboardScreen(
     navController: NavController,
-    mahasiswaViewModel: MahasiswaViewModel,
-    currentUser: UserDto?,
-    teamViewModel: TeamViewModel? = null
+    authViewModel: AuthViewModel,
+    profilingViewModel: ProfilingViewModel,
+    teamViewModel: TeamViewModel,
+    currentUser: UserDto?
 ) {
-    // Mengambil NIM dari profil pengguna Laravel.
-    val nimMahasiswa = currentUser?.studentProfile?.nim.orEmpty()
+    val profilingState by profilingViewModel.uiState.collectAsState()
+    val teamState by teamViewModel.uiState.collectAsState()
+    var showLogoutDialog by remember { mutableStateOf(false) }
 
-    // Mengamati data mahasiswa dari database Room.
-    val mahasiswaFlow = remember(mahasiswaViewModel, nimMahasiswa) {
-        mahasiswaViewModel.getMahasiswaByNim(nimMahasiswa)
-    }
-
-    val mahasiswa by mahasiswaFlow.collectAsState(initial = null)
-
-    // Membuat data Room jika mahasiswa belum tersedia.
-    LaunchedEffect(nimMahasiswa, currentUser?.name) {
-        if (nimMahasiswa.isBlank()) {
-            return@LaunchedEffect
-        }
-
-        val dataAwal = mahasiswaViewModel
-            .getMahasiswaByNim(nimMahasiswa)
-            .first()
-
-        if (dataAwal == null) {
-            mahasiswaViewModel.insertMahasiswa(
-                MahasiswaEntity(
-                    nim = nimMahasiswa,
-                    nama = currentUser?.name ?: "Mahasiswa"
-                )
-            )
+    LaunchedEffect(currentUser?.id) {
+        if (currentUser != null) {
+            profilingViewModel.loadProfiling(currentUser = currentUser)
+            teamViewModel.loadMyTeam()
         }
     }
 
-    // Sudah submit = profiling peran DAN skillset sudah tersimpan.
-    val sudahSubmit = mahasiswa?.let {
-        it.hasSubmitted ||
-                (it.roleUtama.isNotBlank() && it.skillset.isNotBlank())
-    } ?: false
+    val myTeamData = teamState.myTeamData
+    val hasTeam = myTeamData?.hasTeam == true
+    val team = myTeamData?.team
+    val members = team?.members.orEmpty()
+    val project = team?.project
 
-    // Data tim dari server (hanya dimuat jika sudah submit).
-    val teamState = teamViewModel?.uiState?.collectAsState()?.value
+    val isProfilingDone = profilingState.role1Id != null ||
+        currentUser?.hasProfile == true ||
+        myTeamData?.finalRole != null
+    val isLocked = profilingState.config?.isLocked == true || currentUser?.isLocked == true
 
-    LaunchedEffect(sudahSubmit) {
-        if (sudahSubmit) {
-            teamViewModel?.loadMyTeam()
-        }
+    val profilingStatusLabel = when {
+        isProfilingDone && isLocked -> "Sudah Diisi (Terkunci)"
+        isProfilingDone -> "Sudah Diisi"
+        else -> "Belum Diisi"
+    }
+
+    val finalRoleLabel = myTeamData?.finalRole?.let {
+        StudentLogicUtils.roleDisplayTag(it.code, it.name)
+    } ?: "Belum Tersedia"
+
+    if (showLogoutDialog) {
+        AlertDialog(
+            onDismissRequest = { showLogoutDialog = false },
+            title = { Text("Keluar dari SIPAD?") },
+            text = { Text("Sesi akun ${currentUser?.email.orEmpty()} akan diakhiri.") },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        showLogoutDialog = false
+                        authViewModel.logout()
+                    }
+                ) {
+                    Text("Keluar", color = MaterialTheme.colorScheme.error)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showLogoutDialog = false }) {
+                    Text("Batal")
+                }
+            }
+        )
     }
 
     Column(
@@ -121,269 +125,439 @@ fun DashboardScreen(
     ) {
 
         // HEADER SIPAD
-        Column(
+        Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .background(SipadBlue)
-                .padding(
-                    horizontal = 22.dp,
-                    vertical = 20.dp
-                )
+                .padding(horizontal = 20.dp, vertical = 18.dp),
+            verticalAlignment = Alignment.CenterVertically
         ) {
-            Text(
-                text = "SIPAD",
-                color = Color.White,
-                fontSize = 22.sp,
-                fontWeight = FontWeight.Normal
-            )
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = "SIPAD",
+                    color = Color.White,
+                    fontSize = 22.sp,
+                    fontWeight = FontWeight.SemiBold
+                )
+                Text(
+                    text = "Sistem Informasi PAD",
+                    color = Color.White.copy(alpha = 0.9f),
+                    fontSize = 13.sp
+                )
+            }
 
-            Text(
-                text = "Sistem Informasi PAD",
-                color = Color.White,
-                fontSize = 14.sp
-            )
+            IconButton(
+                onClick = {
+                    authViewModel.refreshCurrentUser()
+                    profilingViewModel.loadProfiling(currentUser = currentUser, force = true)
+                    teamViewModel.loadMyTeam(force = true)
+                }
+            ) {
+                Icon(
+                    imageVector = Icons.Default.Refresh,
+                    contentDescription = "Muat ulang",
+                    tint = Color.White
+                )
+            }
+
+            IconButton(onClick = { showLogoutDialog = true }) {
+                Icon(
+                    imageVector = Icons.AutoMirrored.Filled.Logout,
+                    contentDescription = "Logout",
+                    tint = Color.White
+                )
+            }
         }
 
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(
-                    horizontal = 22.dp,
-                    vertical = 30.dp
-                )
+                .padding(horizontal = 22.dp, vertical = 24.dp)
         ) {
+            val namaMahasiswa = currentUser?.name?.takeIf { it.isNotBlank() } ?: "Mahasiswa"
 
-            if (nimMahasiswa.isBlank()) {
+            // SAPAAN MAHASISWA
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "Hai! $namaMahasiswa,",
+                        color = SipadDarkBlue,
+                        fontSize = 23.sp,
+                        lineHeight = 29.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Text(
+                        text = "Hari ini mau ngapain?",
+                        color = SipadGray,
+                        fontSize = 15.sp
+                    )
+                }
+                Spacer(modifier = Modifier.width(12.dp))
+                BungaDashboard(modifier = Modifier.size(52.dp))
+            }
 
-                Text(
-                    text = "Profil mahasiswa belum tersedia.",
-                    color = MaterialTheme.colorScheme.error,
-                    fontSize = 15.sp
-                )
+            Spacer(modifier = Modifier.height(20.dp))
 
-            } else if (mahasiswa == null) {
-
+            if (teamState.isLoading && !teamState.hasLoaded) {
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(vertical = 48.dp),
+                        .padding(vertical = 36.dp),
                     contentAlignment = Alignment.Center
                 ) {
-                    CircularProgressIndicator(
-                        color = SipadBlue
-                    )
+                    CircularProgressIndicator(color = SipadBlue)
+                }
+            } else {
+                if (!teamState.errorMessage.isNullOrBlank() && !teamState.hasLoaded) {
+                    Card(
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(14.dp),
+                        colors = CardDefaults.cardColors(containerColor = Color(0xFFFEF2F2)),
+                        border = BorderStroke(1.dp, Color(0xFFFCA5A5))
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(16.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally
+                        ) {
+                            Text(
+                                text = teamState.errorMessage.orEmpty(),
+                                color = Color(0xFF991B1B),
+                                textAlign = TextAlign.Center,
+                                fontSize = 13.sp
+                            )
+                            Spacer(modifier = Modifier.height(10.dp))
+                            Button(
+                                onClick = { teamViewModel.loadMyTeam(force = true) },
+                                colors = ButtonDefaults.buttonColors(containerColor = SipadBlue)
+                            ) {
+                                Text("Muat Ulang")
+                            }
+                        }
+                    }
+                    Spacer(modifier = Modifier.height(16.dp))
                 }
 
-            } else {
-
-                val data = mahasiswa!!
-                val namaMahasiswa =
-                    currentUser?.name ?: data.nama
-
-                // SAPAAN MAHASISWA
-                Row(
+                // KARTU STATUS KELOMPOK
+                Card(
                     modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically
+                    shape = RoundedCornerShape(18.dp),
+                    colors = CardDefaults.cardColors(containerColor = SipadLightBlue)
                 ) {
                     Column(
-                        modifier = Modifier.weight(1f)
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 20.dp, vertical = 20.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally
                     ) {
                         Text(
-                            text = "Hai! $namaMahasiswa,",
-                            color = SipadDarkBlue,
-                            fontSize = 24.sp,
-                            lineHeight = 30.sp,
-                            fontWeight = FontWeight.Bold
+                            text = if (hasTeam && team != null) {
+                                "Kelompok ${team.id}"
+                            } else {
+                                "Belum Ada Kelompok"
+                            },
+                            color = SipadBlue,
+                            fontSize = 21.sp,
+                            fontWeight = FontWeight.Bold,
+                            textAlign = TextAlign.Center
                         )
 
                         Spacer(modifier = Modifier.height(8.dp))
 
                         Text(
-                            text = "Hari ini mau ngapain?",
-                            color = SipadGray,
-                            fontSize = 16.sp
-                        )
-                    }
-
-                    Spacer(modifier = Modifier.width(12.dp))
-
-                    BungaDashboard(modifier = Modifier.size(56.dp))
-                }
-
-                Spacer(modifier = Modifier.height(28.dp))
-
-                // KARTU STATUS KELOMPOK
-                Card(
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(24.dp),
-                    colors = CardDefaults.cardColors(
-                        containerColor = SipadLightBlue
-                    )
-                ) {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(
-                                horizontal = 20.dp,
-                                vertical = 25.dp
-                            ),
-                        horizontalAlignment = Alignment.CenterHorizontally
-                    ) {
-                        Text(
-                            text = if (sudahSubmit) {
-                                "Kelompok 5"
-                            } else {
-                                "Yuk, Pilih Peran!"
-                            },
-                            color = SipadBlue,
-                            fontSize = 22.sp,
-                            fontWeight = FontWeight.Bold,
-                            textAlign = TextAlign.Center
-                        )
-
-                        Spacer(modifier = Modifier.height(12.dp))
-
-                        Text(
-                            text = if (sudahSubmit) {
+                            text = if (hasTeam) {
                                 "Selamat! Teman Kelompok PAD kamu udah ada nih!"
                             } else {
-                                "Lengkapi profil, pilih role, dan isi skillset supaya Teman Kelompok PAD kamu muncul di sini."
+                                "Tim PAD kamu belum ada nih, Tunggu ya! :)"
                             },
-                            color = SipadGray,
-                            fontSize = 16.sp,
-                            lineHeight = 24.sp,
+                            color = SipadDarkBlue,
+                            fontSize = 14.sp,
+                            lineHeight = 20.sp,
                             textAlign = TextAlign.Center
                         )
                     }
                 }
 
-                Spacer(modifier = Modifier.height(28.dp))
+                Spacer(modifier = Modifier.height(14.dp))
+
+                // RINGKASAN PROFILING & FINAL ROLE
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Card(
+                        modifier = Modifier.weight(1f),
+                        shape = RoundedCornerShape(12.dp),
+                        colors = CardDefaults.cardColors(containerColor = Color.White),
+                        border = BorderStroke(1.dp, SipadBorder)
+                    ) {
+                        Column(modifier = Modifier.padding(12.dp)) {
+                            Text(
+                                text = "Status Profiling",
+                                fontSize = 11.sp,
+                                color = SipadGray,
+                                fontWeight = FontWeight.Medium
+                            )
+                            Spacer(modifier = Modifier.height(4.dp))
+                            Text(
+                                text = profilingStatusLabel,
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = if (isProfilingDone) SipadGreen else SipadAmber
+                            )
+                        }
+                    }
+
+                    Card(
+                        modifier = Modifier.weight(1f),
+                        shape = RoundedCornerShape(12.dp),
+                        colors = CardDefaults.cardColors(containerColor = Color.White),
+                        border = BorderStroke(1.dp, SipadBorder)
+                    ) {
+                        Column(modifier = Modifier.padding(12.dp)) {
+                            Text(
+                                text = "Final Role",
+                                fontSize = 11.sp,
+                                color = SipadGray,
+                                fontWeight = FontWeight.Medium
+                            )
+                            Spacer(modifier = Modifier.height(4.dp))
+                            Text(
+                                text = finalRoleLabel,
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = SipadBlue,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                }
+
+                val timeline = profilingState.settings?.registrationTimeline
+                val releaseDate = profilingState.settings?.teamReleaseDate
+                if (!timeline.isNullOrBlank() || !releaseDate.isNullOrBlank()) {
+                    Spacer(modifier = Modifier.height(10.dp))
+                    Card(
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(10.dp),
+                        colors = CardDefaults.cardColors(containerColor = Color(0xFFF8FBFF)),
+                        border = BorderStroke(1.dp, SipadBorder.copy(alpha = 0.7f))
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                            verticalArrangement = Arrangement.spacedBy(2.dp)
+                        ) {
+                            if (!timeline.isNullOrBlank()) {
+                                Text(
+                                    text = timeline,
+                                    fontSize = 12.sp,
+                                    color = SipadDarkBlue,
+                                    fontWeight = FontWeight.Medium
+                                )
+                            }
+                            if (!releaseDate.isNullOrBlank()) {
+                                Text(
+                                    text = "Rilis Tim: $releaseDate",
+                                    fontSize = 12.sp,
+                                    color = SipadGray
+                                )
+                            }
+                        }
+                    }
+                }
+
+                if (hasTeam && project != null) {
+                    Spacer(modifier = Modifier.height(12.dp))
+                    Card(
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(12.dp),
+                        colors = CardDefaults.cardColors(containerColor = Color(0xFFF4F9FF)),
+                        border = BorderStroke(1.dp, SipadBorder)
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(14.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Text(
+                                text = "Informasi Proyek",
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = SipadGray
+                            )
+                            Text(
+                                text = project.name ?: "Proyek PAD Belum Ditentukan",
+                                fontSize = 14.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = Color(0xFF181C1F)
+                            )
+                            val poName = project.ownerDisplayName ?: project.owner?.name ?: "-"
+                            Text(
+                                text = "PO: $poName",
+                                fontSize = 12.sp,
+                                color = SipadDarkBlue
+                            )
+                            Text(
+                                text = "Mitra: ${project.associate ?: "Internal / Program Studi"}",
+                                fontSize = 12.sp,
+                                color = SipadDarkBlue
+                            )
+                        }
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(22.dp))
 
                 // DAFTAR ROLE + ANGGOTA
                 daftarRoleDashboard.forEach { role ->
-
-                    val anggota: List<Pair<String, String>> = when {
-                        !sudahSubmit -> emptyList()
-
-                        teamState?.team != null ->
-                            teamState.team.members
-                                .filter { kunciRole(it.officialRole) == role.key }
-                                .map { it.name to it.nim }
-
-                        // Data tim belum tersedia: tampilkan diri sendiri di role pilihannya.
-                        kunciRole(data.roleUtama) == role.key ->
-                            listOf(namaMahasiswa to nimMahasiswa)
-
-                        else -> emptyList()
+                    val matchedMembers = if (hasTeam) {
+                        members.filter { member ->
+                            val roleCode = member.finalRole?.code ?: member.finalRole?.name
+                            StudentLogicUtils.normalizeRoleCode(roleCode) == role.key
+                        }
+                    } else {
+                        emptyList()
                     }
 
                     Text(
                         text = role.label,
                         color = SipadDarkBlue,
-                        fontSize = 18.sp,
+                        fontSize = 16.sp,
                         fontWeight = FontWeight.Bold
                     )
 
                     Spacer(modifier = Modifier.height(8.dp))
 
-                    if (anggota.isEmpty()) {
-                        KartuRoleDashboard(icon = role.icon, nama = null, nim = null)
+                    if (matchedMembers.isEmpty()) {
+                        KartuRoleDashboard(
+                            icon = role.icon,
+                            nama = null,
+                            nim = null,
+                            isSelf = false
+                        )
                     } else {
-                        anggota.forEachIndexed { index, (nama, nim) ->
-                            if (index > 0) Spacer(modifier = Modifier.height(10.dp))
-                            KartuRoleDashboard(icon = role.icon, nama = nama, nim = nim)
+                        matchedMembers.forEachIndexed { index, member ->
+                            if (index > 0) Spacer(modifier = Modifier.height(8.dp))
+                            val isSelf = member.userId != null && member.userId == currentUser?.id
+                            KartuRoleDashboard(
+                                icon = role.icon,
+                                nama = member.name ?: member.email ?: "-",
+                                nim = member.nim ?: "-",
+                                isSelf = isSelf
+                            )
                         }
                     }
 
-                    Spacer(modifier = Modifier.height(18.dp))
+                    Spacer(modifier = Modifier.height(14.dp))
                 }
 
                 Spacer(modifier = Modifier.height(6.dp))
 
                 // TOMBOL PILIH PERAN
                 Button(
-                    onClick = {
-                        navController.navigate("profil")
-                    },
-                    enabled = !data.hasSubmitted,
+                    onClick = { navController.navigate("profil") },
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(64.dp),
+                        .height(54.dp),
                     colors = ButtonDefaults.buttonColors(
                         containerColor = SipadBlue,
-                        contentColor = Color.White,
-                        disabledContainerColor = Color(0xFFB9CDE0)
+                        contentColor = Color.White
                     ),
-                    shape = RoundedCornerShape(16.dp)
+                    shape = RoundedCornerShape(12.dp)
                 ) {
                     Text(
-                        text = if (data.hasSubmitted) {
-                            "Pilihan Sudah Dikirim"
-                        } else {
-                            "Pilih Peran"
-                        },
-                        fontSize = 22.sp,
+                        text = if (isLocked) "Lihat Profil & Skillset" else "Pilih Peran",
+                        fontSize = 16.sp,
                         fontWeight = FontWeight.SemiBold
                     )
                 }
+
+                if (hasTeam && team != null) {
+                    Spacer(modifier = Modifier.height(10.dp))
+                    OutlinedButton(
+                        onClick = { navController.navigate("detail_kelompok") },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(48.dp),
+                        shape = RoundedCornerShape(12.dp),
+                        border = BorderStroke(1.dp, SipadBlue),
+                        colors = ButtonDefaults.outlinedButtonColors(contentColor = SipadBlue)
+                    ) {
+                        Text(
+                            text = "Detail Kelompok ${team.id}",
+                            fontSize = 15.sp,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
+                }
             }
         }
-
-        Spacer(modifier = Modifier.height(16.dp))
     }
 }
 
-/** Kartu satu anggota pada sebuah role. Nama & NIM kosong jika belum ada. */
 @Composable
 private fun KartuRoleDashboard(
     icon: ImageVector,
     nama: String?,
-    nim: String?
+    nim: String?,
+    isSelf: Boolean
 ) {
     Card(
         modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(16.dp),
-        colors = CardDefaults.cardColors(
-            containerColor = SipadLightBlue
-        )
+        shape = RoundedCornerShape(14.dp),
+        colors = CardDefaults.cardColors(containerColor = SipadLightBlue)
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .heightIn(min = 76.dp)
-                .padding(horizontal = 20.dp, vertical = 14.dp),
+                .heightIn(min = 68.dp)
+                .padding(horizontal = 16.dp, vertical = 12.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             Icon(
                 imageVector = icon,
                 contentDescription = null,
-                tint = SipadBlue,
-                modifier = Modifier.size(40.dp)
+                tint = if (nama != null) SipadBlue else SipadBlue.copy(alpha = 0.55f),
+                modifier = Modifier.size(34.dp)
             )
 
-            Spacer(modifier = Modifier.width(18.dp))
+            Spacer(modifier = Modifier.width(14.dp))
 
-            if (nama != null && nim != null) {
-                Column {
+            Column(modifier = Modifier.weight(1f)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(
-                        text = nama,
-                        color = SipadIsi,
-                        fontSize = 17.sp
-                    )
-
-                    Text(
-                        text = "NIM $nim",
-                        color = SipadGray,
+                        text = nama ?: "-",
+                        color = if (nama != null) SipadIsi else SipadDarkBlue,
                         fontSize = 15.sp,
-                        fontWeight = FontWeight.SemiBold
+                        fontWeight = FontWeight.Medium,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false)
                     )
+                    if (isSelf) {
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = "(Kamu)",
+                            color = SipadBlue,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
                 }
+                Text(
+                    text = "NIM ${nim ?: "-"}",
+                    color = SipadGray,
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.Medium
+                )
             }
         }
     }
 }
 
-/** Bunga dekoratif di samping sapaan (digambar dengan Canvas). */
 @Composable
 private fun BungaDashboard(modifier: Modifier = Modifier) {
     Canvas(modifier = modifier) {

@@ -1,8 +1,24 @@
+import java.util.Properties
+
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.compose)
     alias(libs.plugins.ksp)
 }
+
+val localProps = Properties().apply {
+    val file = rootProject.file("local.properties")
+    if (file.exists()) {
+        file.inputStream().use { load(it) }
+    }
+}
+
+val sipadApiBaseUrl = (localProps.getProperty("sipad.apiBaseUrl") ?: "http://10.0.2.2:8000/")
+    .trim()
+    .let { if (it.endsWith("/")) it else "$it/" }
+
+val sipadGoogleRedirectUri = (localProps.getProperty("sipad.googleRedirectUri")
+    ?: "http://localhost:8000/auth/sso-return").trim()
 
 android {
     namespace = "com.example.sipad"
@@ -18,6 +34,9 @@ android {
         versionName = "1.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+
+        buildConfigField("String", "API_BASE_URL", "\"$sipadApiBaseUrl\"")
+        buildConfigField("String", "GOOGLE_REDIRECT_URI", "\"$sipadGoogleRedirectUri\"")
     }
 
     buildTypes {
@@ -33,6 +52,7 @@ android {
     }
     buildFeatures {
         compose = true
+        buildConfig = true
     }
 }
 

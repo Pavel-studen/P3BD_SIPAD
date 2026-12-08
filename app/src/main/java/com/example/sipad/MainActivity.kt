@@ -5,14 +5,27 @@ import android.net.Uri
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.getValue
 import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.lifecycle.ViewModelProvider
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
@@ -40,6 +53,11 @@ class MainActivity : ComponentActivity() {
             app.authViewModelFactory
         )[AuthViewModel::class.java]
 
+        val profilingViewModel = ViewModelProvider(
+            this,
+            app.profilingViewModelFactory
+        )[ProfilingViewModel::class.java]
+
         val complaintViewModel = ViewModelProvider(
             this,
             app.complaintViewModelFactory
@@ -50,13 +68,17 @@ class MainActivity : ComponentActivity() {
             app.teamViewModelFactory
         )[TeamViewModel::class.java]
 
-        handleDeepLink(intent)
+        val hasDeepLinkCode = handleDeepLink(intent)
+        if (!hasDeepLinkCode && savedInstanceState == null) {
+            authViewModel.checkSavedSession()
+        }
 
         setContent {
             SIPADTheme {
                 SIPADApp(
                     mahasiswaViewModel = mahasiswaViewModel,
                     authViewModel = authViewModel,
+                    profilingViewModel = profilingViewModel,
                     complaintViewModel = complaintViewModel,
                     teamViewModel = teamViewModel
                 )
@@ -70,8 +92,8 @@ class MainActivity : ComponentActivity() {
         handleDeepLink(intent)
     }
 
-    private fun handleDeepLink(intent: Intent?) {
-        val uri: Uri = intent?.data ?: return
+    private fun handleDeepLink(intent: Intent?): Boolean {
+        val uri: Uri = intent?.data ?: return false
 
         if (
             uri.scheme == "com.example.sipad" &&
@@ -79,11 +101,19 @@ class MainActivity : ComponentActivity() {
             uri.path == "/callback"
         ) {
             val code = uri.getQueryParameter("code")
-
             if (!code.isNullOrBlank()) {
-                authViewModel.exchangeCode(code)
+                authViewModel.googleCallback(code)
+                return true
+            }
+
+            val errorDesc = uri.getQueryParameter("error_description")
+                ?: uri.getQueryParameter("error")
+            if (!errorDesc.isNullOrBlank()) {
+                authViewModel.setAuthError("Autentikasi Google dibatalkan: $errorDesc")
+                return true
             }
         }
+        return false
     }
 }
 
@@ -91,6 +121,7 @@ class MainActivity : ComponentActivity() {
 fun SIPADApp(
     mahasiswaViewModel: MahasiswaViewModel,
     authViewModel: AuthViewModel,
+    profilingViewModel: ProfilingViewModel,
     complaintViewModel: ComplaintViewModel,
     teamViewModel: TeamViewModel
 ) {
@@ -98,11 +129,14 @@ fun SIPADApp(
     val context = LocalContext.current
 
     val authState by authViewModel.uiState.collectAsState()
+    val profilingState by profilingViewModel.uiState.collectAsState()
+    val teamState by teamViewModel.uiState.collectAsState()
+    val complaintState by complaintViewModel.uiState.collectAsState()
 
     val navBackStackEntry by navController.currentBackStackEntryAsState()
     val currentRoute = navBackStackEntry?.destination?.route
 
-    val showBottomNav = currentRoute in listOf(
+    val showBottomNav = authState.currentUser != null && currentRoute in listOf(
         "dashboard",
         "profil",
         "skillset",
@@ -111,30 +145,69 @@ fun SIPADApp(
         "pengaduan"
     )
 
-    // Membuka halaman autentikasi Google di browser.
+    // Global 401 unauthorized handler matching api.js interceptor.
+    LaunchedEffect(
+        profilingState.unauthorized,
+        teamState.unauthorized,
+        complaintState.unauthorized
+    ) {
+        if (profilingState.unauthorized || teamState.unauthorized || complaintState.unauthorized) {
+            authViewModel.handleUnauthorized()
+        }
+    }
+
+    // Open Google OAuth in device browser and clear URL immediately so recomposition doesn't re-open.
     LaunchedEffect(authState.googleRedirectUrl) {
         val url = authState.googleRedirectUrl
-
         if (!url.isNullOrBlank()) {
-            val browserIntent = Intent(
-                Intent.ACTION_VIEW,
-                Uri.parse(url)
-            )
-
+            authViewModel.clearGoogleRedirectUrl()
+            val browserIntent = Intent(Intent.ACTION_VIEW, Uri.parse(url))
             context.startActivity(browserIntent)
         }
     }
 
-    // Mengarahkan pengguna ke Dashboard setelah login berhasil.
-    LaunchedEffect(authState.loginResponse) {
-        if (authState.loginResponse != null) {
-            navController.navigate("dashboard") {
-                popUpTo("login") {
-                    inclusive = true
+    // Sync navigation with authentication state.
+    LaunchedEffect(authState.isBooting, authState.currentUser) {
+        if (authState.isBooting) return@LaunchedEffect
+
+        if (authState.currentUser != null) {
+            if (currentRoute == null || currentRoute == "login") {
+                navController.navigate("dashboard") {
+                    popUpTo("login") { inclusive = true }
+                    launchSingleTop = true
                 }
-                launchSingleTop = true
+            }
+        } else {
+            profilingViewModel.reset()
+            teamViewModel.reset()
+            complaintViewModel.reset()
+            if (currentRoute != null && currentRoute != "login") {
+                navController.navigate("login") {
+                    popUpTo(0) { inclusive = true }
+                    launchSingleTop = true
+                }
             }
         }
+    }
+
+    if (authState.isBooting) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(Color.White),
+            verticalArrangement = Arrangement.Center,
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            CircularProgressIndicator(color = Color(0xFF0773DF))
+            Spacer(modifier = Modifier.height(14.dp))
+            Text(
+                text = "Menyiapkan Portal SIPAD...",
+                color = Color(0xFF486284),
+                fontSize = 15.sp,
+                fontWeight = FontWeight.SemiBold
+            )
+        }
+        return
     }
 
     Scaffold(
@@ -156,20 +229,23 @@ fun SIPADApp(
 
             composable("login") {
                 LoginScreen(
-                    onGoogleLoginClick = {
-                        authViewModel.googleRedirect()
-                    },
+                    onGoogleLoginClick = { authViewModel.googleRedirect() },
                     isLoading = authState.isLoading,
-                    errorMessage = authState.errorMessage
+                    errorMessage = authState.errorMessage,
+                    devUsers = authState.devUsers,
+                    isDevLoading = authState.isDevLoading,
+                    onLoadDevUsers = { authViewModel.loadDevUsers() },
+                    onDevLoginClick = { email -> authViewModel.loginWithDevAccount(email) }
                 )
             }
 
             composable("dashboard") {
                 DashboardScreen(
                     navController = navController,
-                    mahasiswaViewModel = mahasiswaViewModel,
-                    currentUser = authState.currentUser,
-                    teamViewModel = teamViewModel
+                    authViewModel = authViewModel,
+                    profilingViewModel = profilingViewModel,
+                    teamViewModel = teamViewModel,
+                    currentUser = authState.currentUser
                 )
             }
 
@@ -177,37 +253,38 @@ fun SIPADApp(
                 ProfilScreen(
                     navController = navController,
                     currentUser = authState.currentUser,
-                    mahasiswaViewModel = mahasiswaViewModel
+                    profilingViewModel = profilingViewModel,
+                    onAvatarUpdated = { authViewModel.refreshCurrentUser() }
                 )
             }
 
             composable("skillset") {
                 SkillsetScreen(
                     navController = navController,
-                    nimMahasiswa = authState.currentUser
-                        ?.studentProfile?.nim.orEmpty(),
-                    mahasiswaViewModel = mahasiswaViewModel
+                    profilingViewModel = profilingViewModel,
+                    onProfileSaved = {
+                        authViewModel.refreshCurrentUser()
+                        teamViewModel.loadMyTeam(force = true)
+                        profilingViewModel.loadProfiling(
+                            currentUser = authState.currentUser,
+                            force = true
+                        )
+                    }
                 )
             }
 
             composable("hasil_role") {
-                val nimSaya = authState.currentUser
-                    ?.studentProfile?.nim.orEmpty()
-
-                val mahasiswaSaya by mahasiswaViewModel
-                    .getMahasiswaByNim(nimSaya)
-                    .collectAsState(initial = null)
-
                 HasilRoleScreen(
                     navController = navController,
-                    roleUtama = mahasiswaSaya?.roleUtama.orEmpty()
+                    teamViewModel = teamViewModel
                 )
             }
 
             composable("detail_kelompok") {
                 DetailKelompokScreen(
                     navController = navController,
-                    teamViewModel = teamViewModel
+                    teamViewModel = teamViewModel,
+                    currentUser = authState.currentUser
                 )
             }
 

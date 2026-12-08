@@ -1,20 +1,19 @@
 package com.example.sipad
 
+import com.example.sipad.data.remote.ApiErrorParser
 import com.example.sipad.data.remote.ApiService
-import com.example.sipad.data.remote.dto.TeamDto
+import com.example.sipad.data.remote.dto.MyTeamDataDto
 
 class TeamRepository(
     private val apiService: ApiService
 ) {
 
-    suspend fun getMyTeam(): Result<TeamDto> {
+    suspend fun getMyTeam(): Result<MyTeamDataDto> {
         return runCatching {
             val response = apiService.getMyTeam()
 
             if (!response.isSuccessful) {
-                throw Exception(
-                    "Gagal mengambil data kelompok: HTTP ${response.code()}"
-                )
+                throw ApiErrorParser.toException(response, "Gagal mengambil data kelompok.")
             }
 
             val body = response.body()
@@ -24,14 +23,8 @@ class TeamRepository(
                 throw Exception(body.message)
             }
 
-            val data = body.data
+            body.data
                 ?: throw Exception("Data kelompok tidak ditemukan.")
-
-            if (!data.hasTeam || data.team == null) {
-                throw Exception("Kamu belum tergabung dalam kelompok.")
-            }
-
-            data.team
         }
     }
 }

@@ -21,6 +21,12 @@ class SIPADApplication : Application() {
     lateinit var authViewModelFactory: AuthViewModelFactory
         private set
 
+    lateinit var profilingRepository: ProfilingRepository
+        private set
+
+    lateinit var profilingViewModelFactory: ProfilingViewModelFactory
+        private set
+
     lateinit var complaintRepository: ComplaintRepository
         private set
 
@@ -36,47 +42,26 @@ class SIPADApplication : Application() {
     override fun onCreate() {
         super.onCreate()
 
-        // Inisialisasi penyimpanan token autentikasi
         AuthTokenManager.initialize(this)
-
-        // Membuat database Room
         database = SIPADDatabase.getDatabase(this)
 
-        // Mengambil DAO dari database
         val mahasiswaDao = database.mahasiswaDao()
-
-        // Membuat Mahasiswa Repository
         mahasiswaRepository = MahasiswaRepository(mahasiswaDao)
+        mahasiswaViewModelFactory = MahasiswaViewModelFactory(mahasiswaRepository)
 
-        // Membuat Mahasiswa ViewModel Factory
-        mahasiswaViewModelFactory =
-            MahasiswaViewModelFactory(mahasiswaRepository)
+        authRepository = AuthRepository(RetrofitClient.apiService)
+        authViewModelFactory = AuthViewModelFactory(authRepository)
 
-        // Membuat Auth Repository
-        authRepository = AuthRepository(
-            RetrofitClient.apiService
+        profilingRepository = ProfilingRepository(RetrofitClient.apiService)
+        profilingViewModelFactory = ProfilingViewModelFactory(
+            profilingRepository = profilingRepository,
+            mahasiswaRepository = mahasiswaRepository
         )
 
-        // Membuat Auth ViewModel Factory
-        authViewModelFactory =
-            AuthViewModelFactory(authRepository)
+        complaintRepository = ComplaintRepository(RetrofitClient.apiService)
+        complaintViewModelFactory = ComplaintViewModelFactory(complaintRepository)
 
-        // Membuat Complaint Repository
-        complaintRepository = ComplaintRepository(
-            RetrofitClient.apiService
-        )
-
-        // Membuat Complaint ViewModel Factory
-        complaintViewModelFactory =
-            ComplaintViewModelFactory(complaintRepository)
-
-        // Membuat Team Repository
-        teamRepository = TeamRepository(
-            RetrofitClient.apiService
-        )
-
-        // Membuat Team ViewModel Factory
-        teamViewModelFactory =
-            TeamViewModelFactory(teamRepository)
+        teamRepository = TeamRepository(RetrofitClient.apiService)
+        teamViewModelFactory = TeamViewModelFactory(teamRepository)
     }
 }

@@ -2,6 +2,7 @@ package com.example.sipad
 
 import android.net.Uri
 import android.provider.OpenableColumns
+import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
@@ -19,8 +20,11 @@ import androidx.compose.material.icons.filled.Badge
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.FileUpload
+import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.PersonAdd
 import androidx.compose.material3.*
+import androidx.compose.material3.ExposedDropdownMenuAnchorType
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -34,15 +38,14 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation.NavController
+import com.example.sipad.data.remote.dto.ComplaintDto
+import com.example.sipad.data.remote.dto.TeammateDto
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import okhttp3.MediaType.Companion.toMediaTypeOrNull
 import okhttp3.MultipartBody
 import okhttp3.RequestBody.Companion.toRequestBody
-import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.ExposedDropdownMenuAnchorType
-import android.widget.Toast
 
 private data class SelectedEvidence(
     val uri: Uri,
@@ -50,24 +53,23 @@ private data class SelectedEvidence(
     val mimeType: String
 )
 
-// Warna & gaya mengikuti desain "Pengaduan Tim".
-private val PengaduanBlue = Color(0xFF0675DD)
-private val PengaduanLabel = Color(0xFF46608C)
-private val PengaduanHint = Color(0xFF5B6B80)
-private val PengaduanFieldShape = RoundedCornerShape(12.dp)
+private val PengaduanBlue = Color(0xFF0773DF)
+private val PengaduanLabel = Color(0xFF486284)
+private val PengaduanHint = Color(0xFF5F7693)
+private val PengaduanBorder = Color(0xFF83B9EF)
+private val PengaduanFieldShape = RoundedCornerShape(10.dp)
 
 private val PengaduanInputStyle = TextStyle(
-    fontSize = 18.sp,
-    fontStyle = FontStyle.Italic,
-    color = PengaduanHint
+    fontSize = 15.sp,
+    color = Color(0xFF181C1F)
 )
 
 @Composable
 private fun FieldLabel(text: String) {
     Text(
         text = text,
-        fontSize = 18.sp,
-        fontWeight = FontWeight.SemiBold,
+        fontSize = 14.sp,
+        fontWeight = FontWeight.Bold,
         color = PengaduanLabel
     )
 }
@@ -76,12 +78,12 @@ private fun FieldLabel(text: String) {
 private fun pengaduanFieldColors() = OutlinedTextFieldDefaults.colors(
     focusedBorderColor = PengaduanBlue,
     unfocusedBorderColor = PengaduanBlue,
-    disabledBorderColor = PengaduanBlue.copy(alpha = 0.4f),
+    disabledBorderColor = PengaduanBorder,
     focusedLeadingIconColor = PengaduanBlue,
     unfocusedLeadingIconColor = PengaduanBlue,
-    disabledLeadingIconColor = PengaduanBlue.copy(alpha = 0.4f),
-    focusedTextColor = PengaduanHint,
-    unfocusedTextColor = PengaduanHint,
+    disabledLeadingIconColor = PengaduanBorder,
+    focusedTextColor = Color(0xFF181C1F),
+    unfocusedTextColor = Color(0xFF181C1F),
     disabledTextColor = PengaduanHint,
     focusedPlaceholderColor = PengaduanHint.copy(alpha = 0.7f),
     unfocusedPlaceholderColor = PengaduanHint.copy(alpha = 0.7f),
@@ -98,7 +100,7 @@ private fun PengaduanTopBar(onBackClick: () -> Unit) {
                 text = "Pengaduan Tim",
                 color = Color.White,
                 fontSize = 20.sp,
-                fontWeight = FontWeight.Normal
+                fontWeight = FontWeight.SemiBold
             )
         },
         navigationIcon = {
@@ -110,9 +112,7 @@ private fun PengaduanTopBar(onBackClick: () -> Unit) {
                 )
             }
         },
-        colors = TopAppBarDefaults.topAppBarColors(
-            containerColor = PengaduanBlue
-        )
+        colors = TopAppBarDefaults.topAppBarColors(containerColor = PengaduanBlue)
     )
 }
 
@@ -126,107 +126,83 @@ fun PengaduanScreen(
     val uiState by complaintViewModel.uiState.collectAsStateWithLifecycle()
     val coroutineScope = rememberCoroutineScope()
 
-    var selectedTeammate by remember {
-        mutableStateOf<com.example.sipad.data.remote.dto.TeammateDto?>(null)
-    }
-
+    var selectedTeammate by remember { mutableStateOf<TeammateDto?>(null) }
     var expandedTeammate by remember { mutableStateOf(false) }
     var reason by remember { mutableStateOf("") }
     var description by remember { mutableStateOf("") }
     var confirmation by remember { mutableStateOf(false) }
-    var selectedFiles by remember {
-        mutableStateOf<List<SelectedEvidence>>(emptyList())
-    }
+    var selectedFile by remember { mutableStateOf<SelectedEvidence?>(null) }
+    var historyOpen by remember { mutableStateOf(false) }
 
     val documentPicker = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.OpenMultipleDocuments()
-    ) { uris ->
-        val newFiles = uris.mapNotNull { uri ->
-            val mimeType = context.contentResolver.getType(uri)
-                ?: return@mapNotNull null
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
 
-            if (
-                mimeType !in listOf(
-                    "image/jpeg",
-                    "image/png",
-                    "application/pdf"
-                )
-            ) {
-                return@mapNotNull null
-            }
-
-            val fileName = context.contentResolver.query(
-                uri,
-                arrayOf(OpenableColumns.DISPLAY_NAME),
-                null,
-                null,
-                null
-            )?.use { cursor ->
-                if (cursor.moveToFirst()) {
-                    cursor.getString(
-                        cursor.getColumnIndexOrThrow(
-                            OpenableColumns.DISPLAY_NAME
-                        )
-                    )
-                } else {
-                    null
-                }
-            } ?: "Bukti_pengaduan"
-
-            SelectedEvidence(
-                uri = uri,
-                name = fileName,
-                mimeType = mimeType
-            )
+        val mimeType = context.contentResolver.getType(uri).orEmpty()
+        if (mimeType !in listOf("image/jpeg", "image/jpg", "image/png", "application/pdf")) {
+            Toast.makeText(
+                context,
+                "Format berkas bukti harus JPG, JPEG, PNG, atau PDF.",
+                Toast.LENGTH_SHORT
+            ).show()
+            return@rememberLauncherForActivityResult
         }
 
-        selectedFiles = (selectedFiles + newFiles)
-            .distinctBy { it.uri }
+        val fileName = context.contentResolver.query(
+            uri,
+            arrayOf(OpenableColumns.DISPLAY_NAME),
+            null,
+            null,
+            null
+        )?.use { cursor ->
+            if (cursor.moveToFirst()) {
+                cursor.getString(cursor.getColumnIndexOrThrow(OpenableColumns.DISPLAY_NAME))
+            } else null
+        } ?: "Bukti_pengaduan"
+
+        selectedFile = SelectedEvidence(
+            uri = uri,
+            name = fileName,
+            mimeType = mimeType
+        )
+        complaintViewModel.clearMessages()
     }
 
     LaunchedEffect(Unit) {
-        complaintViewModel.loadTeammates()
+        complaintViewModel.loadComplaintContext(force = true)
     }
 
     LaunchedEffect(uiState.successMessage) {
         val message = uiState.successMessage
-
         if (message != null) {
-            // Reset formulir setelah pengaduan berhasil dikirim.
             selectedTeammate = null
             expandedTeammate = false
             reason = ""
             description = ""
             confirmation = false
-            selectedFiles = emptyList()
+            selectedFile = null
+            historyOpen = true
 
-            // Tampilkan notifikasi sementara.
-            Toast.makeText(
-                context,
-                message,
-                Toast.LENGTH_SHORT
-            ).show()
-
-            // Hapus pesan sukses dari UI state.
+            Toast.makeText(context, message, Toast.LENGTH_SHORT).show()
             complaintViewModel.clearMessages()
         }
     }
 
-    val formEnabled = !uiState.isSubmitting
+    val noTeam = !uiState.teammatesError.isNullOrBlank()
+    val formEnabled = !noTeam && !uiState.isSubmitting
 
     val clearForm = {
         selectedTeammate = null
         reason = ""
         description = ""
         confirmation = false
-        selectedFiles = emptyList()
+        selectedFile = null
         complaintViewModel.clearMessages()
     }
 
     val openPicker = {
-        documentPicker.launch(
-            arrayOf("image/jpeg", "image/png", "application/pdf")
-        )
+        documentPicker.launch(arrayOf("image/jpeg", "image/png", "application/pdf"))
     }
 
     Scaffold(
@@ -241,65 +217,102 @@ fun PengaduanScreen(
                 .fillMaxSize()
                 .padding(innerPadding)
                 .verticalScroll(rememberScrollState())
-                .padding(horizontal = 20.dp, vertical = 24.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
+                .padding(horizontal = 20.dp, vertical = 20.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-
             Text(
                 text = "Pengaduan",
-                fontSize = 36.sp,
+                fontSize = 28.sp,
                 fontWeight = FontWeight.Bold,
                 color = PengaduanLabel
             )
 
-            Spacer(Modifier.height(16.dp))
+            if (noTeam) {
+                Card(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(10.dp),
+                    colors = CardDefaults.cardColors(containerColor = Color(0xFFF2F8FF)),
+                    border = BorderStroke(1.dp, PengaduanBorder)
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(14.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Text(
+                            text = uiState.teammatesError.orEmpty(),
+                            fontSize = 13.sp,
+                            color = PengaduanLabel
+                        )
+                        TextButton(onClick = { navController.navigate("hasil_role") }) {
+                            Text(
+                                text = "Cek status Tim di Hasil Role ->",
+                                color = PengaduanBlue,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
+                    }
+                }
+            }
 
             // ---- Nama Anggota ----
             FieldLabel("Nama Anggota")
 
             ExposedDropdownMenuBox(
-                expanded = expandedTeammate && uiState.teammates.isNotEmpty(),
+                expanded = expandedTeammate && uiState.teammates.isNotEmpty() && formEnabled,
                 onExpandedChange = {
-                    if (!uiState.isLoading && uiState.teammates.isNotEmpty()) {
+                    if (formEnabled && !uiState.isLoading && uiState.teammates.isNotEmpty()) {
                         expandedTeammate = !expandedTeammate
                     }
                 }
             ) {
                 OutlinedTextField(
-                    value = selectedTeammate?.name.orEmpty(),
+                    value = selectedTeammate?.let { it.name ?: it.email }.orEmpty(),
                     onValueChange = {},
                     readOnly = true,
                     modifier = Modifier
                         .fillMaxWidth()
                         .menuAnchor(
                             type = ExposedDropdownMenuAnchorType.PrimaryNotEditable,
-                            enabled = true
+                            enabled = formEnabled && !uiState.isLoading && uiState.teammates.isNotEmpty()
                         ),
-                    enabled = !uiState.isLoading && uiState.teammates.isNotEmpty(),
+                    enabled = formEnabled && !uiState.isLoading && uiState.teammates.isNotEmpty(),
                     shape = PengaduanFieldShape,
                     colors = pengaduanFieldColors(),
                     textStyle = PengaduanInputStyle,
-                    placeholder = {
-                        Text("Pilih nama anggota", style = PengaduanInputStyle)
-                    },
-                    leadingIcon = {
-                        Icon(Icons.Default.PersonAdd, contentDescription = null)
-                    },
+                    placeholder = { Text("Pilih Nama Anggota", fontSize = 14.sp) },
+                    leadingIcon = { Icon(Icons.Default.PersonAdd, contentDescription = null) },
                     singleLine = true
                 )
 
                 ExposedDropdownMenu(
                     expanded = expandedTeammate,
-                    onDismissRequest = { expandedTeammate = false }
+                    onDismissRequest = { expandedTeammate = false },
+                    modifier = Modifier.background(Color.White)
                 ) {
                     uiState.teammates.forEach { teammate ->
+                        val roleTag = teammate.role?.let {
+                            StudentLogicUtils.roleDisplayTag(it.code, it.name)
+                        }
                         DropdownMenuItem(
                             text = {
                                 Column {
-                                    Text(teammate.name)
                                     Text(
-                                        teammate.role ?: "Mahasiswa",
-                                        style = MaterialTheme.typography.bodySmall
+                                        text = teammate.name ?: teammate.email ?: "Mahasiswa",
+                                        fontWeight = FontWeight.Medium,
+                                        color = Color(0xFF181C1F)
+                                    )
+                                    Text(
+                                        text = buildString {
+                                            append(teammate.nim ?: "-")
+                                            if (!roleTag.isNullOrBlank()) {
+                                                append(" • $roleTag")
+                                            }
+                                        },
+                                        fontSize = 12.sp,
+                                        color = PengaduanHint
                                     )
                                 }
                             },
@@ -320,112 +333,82 @@ fun PengaduanScreen(
                 )
             }
 
-            if (uiState.teammates.isEmpty() && !uiState.isLoading) {
-                Text(
-                    text = "Daftar rekan satu tim belum tersedia.",
-                    color = MaterialTheme.colorScheme.error,
-                    fontSize = 13.sp
-                )
-            }
-
-            Spacer(Modifier.height(8.dp))
-
-            // ---- NIM Anggota (otomatis) ----
+            // ---- NIM Anggota ----
             FieldLabel("NIM Anggota")
-
             OutlinedTextField(
                 value = selectedTeammate?.nim.orEmpty(),
                 onValueChange = {},
                 readOnly = true,
+                enabled = false,
                 modifier = Modifier.fillMaxWidth(),
                 shape = PengaduanFieldShape,
                 colors = pengaduanFieldColors(),
                 textStyle = PengaduanInputStyle,
-                placeholder = {
-                    Text("NIM terisi otomatis", style = PengaduanInputStyle)
-                },
-                leadingIcon = {
-                    Icon(Icons.Default.Badge, contentDescription = null)
-                },
+                placeholder = { Text("NIM Anggota", fontSize = 14.sp) },
+                leadingIcon = { Icon(Icons.Default.Badge, contentDescription = null) },
                 singleLine = true
             )
 
-            Spacer(Modifier.height(8.dp))
-
             // ---- Alasan pengaduan ----
             FieldLabel("Alasan pengaduan")
-
             OutlinedTextField(
                 value = reason,
                 onValueChange = {
                     reason = it
                     complaintViewModel.clearMessages()
                 },
+                enabled = formEnabled,
                 modifier = Modifier.fillMaxWidth(),
                 shape = PengaduanFieldShape,
                 colors = pengaduanFieldColors(),
                 textStyle = PengaduanInputStyle,
-                placeholder = {
-                    Text("Masukkan alasan pengaduan", style = PengaduanInputStyle)
-                },
+                placeholder = { Text("Alasan pengaduan", fontSize = 14.sp) },
                 leadingIcon = {
-                    Icon(
-                        Icons.AutoMirrored.Filled.Assignment,
-                        contentDescription = null
-                    )
+                    Icon(Icons.AutoMirrored.Filled.Assignment, contentDescription = null)
                 },
                 singleLine = true
             )
 
-            Spacer(Modifier.height(8.dp))
-
-            // ---- File Bukti ----
+            // ---- File Bukti (single evidence_file matching ComplaintController::store) ----
             FieldLabel("File Bukti")
-
-            val fileSummary = when (selectedFiles.size) {
-                0 -> null
-                1 -> selectedFiles.first().name
-                else -> "${selectedFiles.size} file dipilih"
-            }
-
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(64.dp)
-                    .border(BorderStroke(1.dp, PengaduanBlue), PengaduanFieldShape)
+                    .height(56.dp)
+                    .border(
+                        BorderStroke(1.dp, if (formEnabled) PengaduanBlue else PengaduanBorder),
+                        PengaduanFieldShape
+                    )
                     .clickable(enabled = formEnabled) { openPicker() }
-                    .padding(start = 16.dp, end = 12.dp),
+                    .padding(start = 14.dp, end = 10.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Icon(
                     Icons.Default.Description,
                     contentDescription = null,
-                    tint = PengaduanBlue
+                    tint = if (formEnabled) PengaduanBlue else PengaduanBorder
                 )
 
-                Spacer(Modifier.width(16.dp))
+                Spacer(Modifier.width(12.dp))
 
                 Text(
-                    text = fileSummary ?: "Pilih file bukti (JPG, PNG, PDF)",
-                    style = PengaduanInputStyle,
-                    color = if (fileSummary == null) {
-                        PengaduanHint.copy(alpha = 0.7f)
-                    } else {
-                        PengaduanHint
-                    },
+                    text = selectedFile?.name ?: "File Bukti (JPG, PNG, PDF)",
+                    fontSize = 14.sp,
+                    fontStyle = if (selectedFile == null) FontStyle.Italic else FontStyle.Normal,
+                    color = if (selectedFile == null) PengaduanHint else Color(0xFF181C1F),
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f)
                 )
 
-                if (selectedFiles.isNotEmpty()) {
+                if (selectedFile != null) {
                     IconButton(
-                        onClick = { selectedFiles = emptyList() },
+                        onClick = { selectedFile = null },
                         enabled = formEnabled
                     ) {
                         Icon(
                             Icons.Default.Close,
-                            contentDescription = "Hapus semua file",
+                            contentDescription = "Hapus file bukti",
                             tint = PengaduanHint
                         )
                     }
@@ -433,215 +416,163 @@ fun PengaduanScreen(
 
                 Box(
                     modifier = Modifier
-                        .size(width = 68.dp, height = 40.dp)
-                        .background(PengaduanBlue, RoundedCornerShape(20.dp))
+                        .size(width = 48.dp, height = 36.dp)
+                        .background(
+                            if (formEnabled) PengaduanBlue else PengaduanBorder,
+                            RoundedCornerShape(8.dp)
+                        )
                         .clickable(enabled = formEnabled) { openPicker() },
                     contentAlignment = Alignment.Center
                 ) {
                     Icon(
                         Icons.Default.FileUpload,
-                        contentDescription = "Unggah file bukti",
-                        tint = Color.White
+                        contentDescription = "Pilih file bukti",
+                        tint = Color.White,
+                        modifier = Modifier.size(20.dp)
                     )
                 }
             }
 
-            // Jika file lebih dari satu, tampilkan daftar agar bisa dihapus satu per satu.
-            if (selectedFiles.size > 1) {
-                selectedFiles.forEach { file ->
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(start = 4.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text(
-                            text = file.name,
-                            fontSize = 14.sp,
-                            fontStyle = FontStyle.Italic,
-                            color = PengaduanHint,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f)
-                        )
-                        IconButton(
-                            onClick = {
-                                selectedFiles = selectedFiles.filter {
-                                    it.uri != file.uri
-                                }
-                            },
-                            enabled = formEnabled
-                        ) {
-                            Icon(
-                                Icons.Default.Close,
-                                contentDescription = "Hapus ${file.name}",
-                                tint = PengaduanHint
-                            )
-                        }
-                    }
-                }
-            }
-
             Text(
-                text = "Format: JPG, JPEG, PNG, PDF. Maksimal 10 MB per file.",
+                text = "Format: JPG, JPEG, PNG, PDF. Maksimal 10 MB.",
                 fontSize = 12.sp,
                 color = PengaduanHint
             )
 
-            Spacer(Modifier.height(8.dp))
-
             // ---- Deskripsi lanjut ----
             FieldLabel("Deskripsi lanjut")
-
             OutlinedTextField(
                 value = description,
                 onValueChange = {
                     description = it
                     complaintViewModel.clearMessages()
                 },
+                enabled = formEnabled,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .heightIn(min = 180.dp),
+                    .heightIn(min = 140.dp),
                 shape = PengaduanFieldShape,
                 colors = pengaduanFieldColors(),
-                textStyle = PengaduanInputStyle.copy(
-                    fontStyle = FontStyle.Normal
-                ),
-                placeholder = {
-                    Text(
-                        "Jelaskan pengaduan secara terperinci...",
-                        style = PengaduanInputStyle
-                    )
-                },
-                minLines = 6
+                textStyle = PengaduanInputStyle,
+                placeholder = { Text("Tuliskan kronologi lengkap pengaduan...", fontSize = 14.sp) },
+                minLines = 5
             )
-
-            Spacer(Modifier.height(12.dp))
 
             // ---- Konfirmasi ----
             Row(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable(enabled = formEnabled) { confirmation = !confirmation },
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Checkbox(
                     checked = confirmation,
+                    enabled = formEnabled,
                     onCheckedChange = { confirmation = it },
                     colors = CheckboxDefaults.colors(
                         checkedColor = PengaduanBlue,
                         uncheckedColor = PengaduanBlue
                     )
                 )
-
                 Text(
-                    text = "Semua bukti dan alasan yang saya kirimkan merupakan benar adanya",
-                    fontSize = 17.sp,
+                    text = "Semua bukti dan alasan yang saya kirimkan merupakan benar apa adanya",
+                    fontSize = 13.sp,
                     fontStyle = FontStyle.Italic,
-                    color = PengaduanHint,
+                    color = PengaduanLabel,
                     modifier = Modifier.padding(start = 4.dp)
                 )
             }
 
-            // ---- Pesan error ----
             uiState.errorMessage?.let {
                 Text(
                     text = it,
-                    color = MaterialTheme.colorScheme.error
+                    color = MaterialTheme.colorScheme.error,
+                    fontSize = 13.sp
                 )
             }
-
-            Spacer(Modifier.height(12.dp))
 
             // ---- Simpan + Clear ----
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 Button(
                     onClick = {
                         val teammate = selectedTeammate
+                        val file = selectedFile
+                        val combined = StudentLogicUtils.buildCombinedComplaintDescription(reason, description)
 
                         when {
-                            teammate == null -> {
-                                Toast.makeText(
-                                    context,
-                                    "Silakan pilih anggota tim terlebih dahulu.",
-                                    Toast.LENGTH_SHORT
-                                ).show()
-                            }
+                            teammate == null -> Toast.makeText(
+                                context,
+                                "Silakan pilih anggota tim yang dilaporkan.",
+                                Toast.LENGTH_SHORT
+                            ).show()
 
-                            reason.isBlank() -> {
-                                Toast.makeText(
-                                    context,
-                                    "Alasan pengaduan wajib diisi.",
-                                    Toast.LENGTH_SHORT
-                                ).show()
-                            }
+                            reason.isBlank() -> Toast.makeText(
+                                context,
+                                "Alasan pengaduan wajib diisi.",
+                                Toast.LENGTH_SHORT
+                            ).show()
 
-                            description.trim().length < 5 -> {
-                                Toast.makeText(
-                                    context,
-                                    "Deskripsi minimal 5 karakter.",
-                                    Toast.LENGTH_SHORT
-                                ).show()
-                            }
+                            combined.length < 5 -> Toast.makeText(
+                                context,
+                                "Deskripsi pengaduan minimal 5 karakter.",
+                                Toast.LENGTH_SHORT
+                            ).show()
 
-                            selectedFiles.isEmpty() -> {
-                                Toast.makeText(
-                                    context,
-                                    "Silakan pilih minimal satu bukti pengaduan.",
-                                    Toast.LENGTH_SHORT
-                                ).show()
-                            }
+                            combined.length > 2000 -> Toast.makeText(
+                                context,
+                                "Deskripsi pengaduan maksimal 2000 karakter.",
+                                Toast.LENGTH_SHORT
+                            ).show()
 
-                            !confirmation -> {
-                                Toast.makeText(
-                                    context,
-                                    "Silakan centang pernyataan konfirmasi.",
-                                    Toast.LENGTH_SHORT
-                                ).show()
-                            }
+                            file == null -> Toast.makeText(
+                                context,
+                                "Berkas bukti pengaduan wajib dilampirkan.",
+                                Toast.LENGTH_SHORT
+                            ).show()
+
+                            !confirmation -> Toast.makeText(
+                                context,
+                                "Silakan centang pernyataan konfirmasi.",
+                                Toast.LENGTH_SHORT
+                            ).show()
 
                             else -> {
                                 coroutineScope.launch {
                                     try {
-                                        val parts = withContext(Dispatchers.IO) {
-                                            selectedFiles.map { file ->
-                                                val bytes = context.contentResolver
-                                                    .openInputStream(file.uri)
-                                                    ?.use { it.readBytes() }
-                                                    ?: throw Exception(
-                                                        "Gagal membaca file ${file.name}"
-                                                    )
-
-                                                if (bytes.size > 10 * 1024 * 1024) {
-                                                    throw Exception(
-                                                        "File ${file.name} melebihi 10 MB."
-                                                    )
-                                                }
-
-                                                val requestBody = bytes.toRequestBody(
-                                                    file.mimeType.toMediaTypeOrNull()
-                                                )
-
-                                                MultipartBody.Part.createFormData(
-                                                    "evidence_files[]",
-                                                    file.name,
-                                                    requestBody
-                                                )
-                                            }
+                                        val bytes = withContext(Dispatchers.IO) {
+                                            context.contentResolver
+                                                .openInputStream(file.uri)
+                                                ?.use { it.readBytes() }
+                                                ?: throw Exception("Gagal membaca file ${file.name}")
                                         }
 
-                                        complaintViewModel.submitComplaint(
-                                            teamMemberId = teammate.teamMemberId,
-                                            reason = reason.trim(),
-                                            description = description.trim(),
-                                            evidenceFiles = parts
+                                        if (bytes.size > 10 * 1024 * 1024) {
+                                            throw Exception("File ${file.name} melebihi batas 10 MB.")
+                                        }
+
+                                        val requestBody = bytes.toRequestBody(
+                                            file.mimeType.toMediaTypeOrNull()
+                                        )
+                                        val part = MultipartBody.Part.createFormData(
+                                            "evidence_file",
+                                            file.name,
+                                            requestBody
                                         )
 
+                                        complaintViewModel.submitComplaint(
+                                            reportedId = teammate.userId,
+                                            reason = reason.trim(),
+                                            details = description.trim(),
+                                            evidenceFile = part
+                                        )
                                     } catch (e: Exception) {
                                         Toast.makeText(
                                             context,
-                                            e.message ?: "Gagal memproses bukti pengaduan.",
+                                            e.message ?: "Gagal memproses berkas bukti.",
                                             Toast.LENGTH_LONG
                                         ).show()
                                     }
@@ -650,42 +581,170 @@ fun PengaduanScreen(
                         }
                     },
                     enabled = formEnabled,
-                    shape = RoundedCornerShape(16.dp),
+                    shape = RoundedCornerShape(10.dp),
                     colors = ButtonDefaults.buttonColors(
                         containerColor = PengaduanBlue,
                         contentColor = Color.White
                     ),
                     modifier = Modifier
                         .weight(1f)
-                        .height(64.dp)
+                        .height(50.dp)
                 ) {
                     if (uiState.isSubmitting) {
                         CircularProgressIndicator(
-                            modifier = Modifier.size(22.dp),
+                            modifier = Modifier.size(18.dp),
                             strokeWidth = 2.dp,
                             color = Color.White
                         )
                         Spacer(Modifier.width(8.dp))
-                        Text("Mengirim...", fontSize = 22.sp, fontWeight = FontWeight.SemiBold)
+                        Text("Mengirim...", fontSize = 15.sp)
                     } else {
-                        Text("Simpan", fontSize = 22.sp, fontWeight = FontWeight.SemiBold)
+                        Text("Simpan", fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
                     }
                 }
 
                 TextButton(
                     onClick = clearForm,
-                    enabled = formEnabled,
-                    modifier = Modifier.padding(start = 8.dp)
+                    enabled = !uiState.isSubmitting
                 ) {
                     Text(
-                        "Clear",
-                        fontSize = 20.sp,
+                        text = "Clear",
+                        fontSize = 15.sp,
+                        fontWeight = FontWeight.SemiBold,
                         color = PengaduanBlue
                     )
                 }
             }
 
-            Spacer(Modifier.height(12.dp))
+            Spacer(modifier = Modifier.height(8.dp))
+
+            // ---- Collapsible Riwayat Pengaduan Saya ----
+            Card(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable { historyOpen = !historyOpen },
+                shape = RoundedCornerShape(10.dp),
+                colors = CardDefaults.cardColors(containerColor = Color.White),
+                border = BorderStroke(1.dp, PengaduanBorder)
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 14.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text(
+                        text = "Riwayat Pengaduan Saya (${uiState.complaints.size})",
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = PengaduanLabel
+                    )
+                    Icon(
+                        imageVector = if (historyOpen) Icons.Default.KeyboardArrowUp else Icons.Default.KeyboardArrowDown,
+                        contentDescription = null,
+                        tint = PengaduanBlue
+                    )
+                }
+            }
+
+            if (historyOpen) {
+                Card(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(10.dp),
+                    colors = CardDefaults.cardColors(containerColor = Color.White),
+                    border = BorderStroke(1.dp, PengaduanBorder)
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        if (uiState.complaints.isEmpty()) {
+                            Text(
+                                text = "Belum ada pengaduan yang Anda kirim.",
+                                fontSize = 13.sp,
+                                color = PengaduanHint,
+                                modifier = Modifier.padding(vertical = 8.dp)
+                            )
+                        } else {
+                            uiState.complaints.forEach { complaint ->
+                                ComplaintHistoryCard(complaint)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ComplaintHistoryCard(complaint: ComplaintDto) {
+    val (parsedReason, parsedDetails) = remember(complaint.description) {
+        StudentLogicUtils.parseComplaintText(complaint.description)
+    }
+
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(8.dp),
+        colors = CardDefaults.cardColors(containerColor = Color(0xFFFAFBFD)),
+        border = BorderStroke(1.dp, PengaduanBorder.copy(alpha = 0.7f))
+    ) {
+        Column(
+            modifier = Modifier.padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Text(
+                    text = "Terlapor: ${complaint.reported?.name ?: "-"}",
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = PengaduanLabel,
+                    modifier = Modifier.weight(1f)
+                )
+                Text(
+                    text = if (complaint.isReviewed) "Sudah Ditinjau" else "Menunggu Tinjauan",
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = if (complaint.isReviewed) Color(0xFF308242) else PengaduanBlue,
+                    modifier = Modifier
+                        .background(
+                            if (complaint.isReviewed) Color(0xFFDDF3E4) else Color(0xFFE6F2FF),
+                            RoundedCornerShape(4.dp)
+                        )
+                        .padding(horizontal = 8.dp, vertical = 2.dp)
+                )
+            }
+
+            if (!complaint.reported?.nim.isNullOrBlank()) {
+                Text(
+                    text = complaint.reported?.nim.orEmpty(),
+                    fontSize = 11.sp,
+                    color = PengaduanHint
+                )
+            }
+
+            Text(
+                text = "Alasan: $parsedReason",
+                fontSize = 12.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = Color(0xFF181C1F)
+            )
+
+            if (parsedDetails.isNotBlank() && parsedDetails != parsedReason) {
+                Text(
+                    text = parsedDetails,
+                    fontSize = 12.sp,
+                    color = Color(0xFF3F4F63),
+                    lineHeight = 17.sp
+                )
+            }
         }
     }
 }

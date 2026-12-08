@@ -1,10 +1,11 @@
 package com.example.sipad
 
+import com.example.sipad.data.remote.ApiErrorParser
 import com.example.sipad.data.remote.ApiService
+import com.example.sipad.data.remote.dto.ComplaintDto
 import com.example.sipad.data.remote.dto.TeammateDto
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.MultipartBody
-import okhttp3.RequestBody
 import okhttp3.RequestBody.Companion.toRequestBody
 
 class ComplaintRepository(
@@ -13,11 +14,12 @@ class ComplaintRepository(
 
     suspend fun getTeammates(): Result<List<TeammateDto>> {
         return runCatching {
-            val response = apiService.getComplaintTeammates()
+            val response = apiService.getTeammates()
 
             if (!response.isSuccessful) {
-                throw Exception(
-                    "Gagal mengambil daftar rekan: HTTP ${response.code()}"
+                throw ApiErrorParser.toException(
+                    response,
+                    "Anda belum terdaftar dalam kelompok sehingga belum dapat membuat pengaduan."
                 )
             }
 
@@ -33,31 +35,43 @@ class ComplaintRepository(
         }
     }
 
-    suspend fun submitComplaint(
-        teamMemberId: Int,
-        reason: String,
-        description: String,
-        evidenceFiles: List<MultipartBody.Part>
-    ): Result<String> {
+    suspend fun getComplaints(): Result<List<ComplaintDto>> {
         return runCatching {
-            val mediaType = "text/plain".toMediaType()
+            val response = apiService.getComplaints()
 
-            fun String.toPart(): RequestBody {
-                return toRequestBody(mediaType)
+            if (!response.isSuccessful) {
+                throw ApiErrorParser.toException(response, "Gagal memuat riwayat pengaduan.")
             }
 
+            val body = response.body()
+                ?: throw Exception("Response dari server kosong.")
+
+            if (body.status != "success") {
+                throw Exception(body.message)
+            }
+
+            body.data.orEmpty()
+        }
+    }
+
+    suspend fun submitComplaint(
+        reportedId: Int,
+        reason: String,
+        details: String,
+        evidenceFile: MultipartBody.Part
+    ): Result<String> {
+        return runCatching {
+            val textMediaType = "text/plain".toMediaType()
+            val combinedDescription = StudentLogicUtils.buildCombinedComplaintDescription(reason, details)
+
             val response = apiService.submitComplaint(
-                teamMemberId = teamMemberId.toString().toPart(),
-                reason = reason.toPart(),
-                description = description.toPart(),
-                confirmation = "1".toPart(),
-                evidenceFiles = evidenceFiles
+                reportedId = reportedId.toString().toRequestBody(textMediaType),
+                description = combinedDescription.toRequestBody(textMediaType),
+                evidenceFile = evidenceFile
             )
 
             if (!response.isSuccessful) {
-                throw Exception(
-                    "Gagal mengirim pengaduan: HTTP ${response.code()}"
-                )
+                throw ApiErrorParser.toException(response, "Gagal mengirim pengaduan.")
             }
 
             val body = response.body()

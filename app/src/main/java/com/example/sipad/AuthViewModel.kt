@@ -2,8 +2,7 @@ package com.example.sipad
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
-import com.example.sipad.data.remote.dto.GoogleCallbackRequestDto
-import com.example.sipad.data.remote.dto.LoginResponseDto
+import com.example.sipad.data.remote.dto.DevUserDto
 import com.example.sipad.data.remote.dto.UserDto
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -11,99 +10,170 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 
 data class AuthUiState(
+    val isBooting: Boolean = false,
     val isLoading: Boolean = false,
     val googleRedirectUrl: String? = null,
-    val loginResponse: LoginResponseDto? = null,
     val currentUser: UserDto? = null,
-    val errorMessage: String? = null
+    val errorMessage: String? = null,
+    val devUsers: List<DevUserDto> = emptyList(),
+    val isDevLoading: Boolean = false
 )
 
 class AuthViewModel(
     private val repository: AuthRepository
 ) : ViewModel() {
 
-    private val _uiState = MutableStateFlow(AuthUiState())
+    private val _uiState = MutableStateFlow(AuthUiState(isBooting = repository.hasSavedToken()))
     val uiState: StateFlow<AuthUiState> = _uiState.asStateFlow()
 
-    fun googleRedirect(redirectUri: String? = null) {
-        viewModelScope.launch {
-            _uiState.value = AuthUiState(isLoading = true)
+    fun checkSavedSession() {
+        if (!repository.hasSavedToken()) {
+            _uiState.value = _uiState.value.copy(isBooting = false, currentUser = null)
+            return
+        }
 
-            repository.googleRedirect(redirectUri)
+        viewModelScope.launch {
+            _uiState.value = _uiState.value.copy(isBooting = true, errorMessage = null)
+            repository.getCurrentUser()
+                .onSuccess { user ->
+                    _uiState.value = _uiState.value.copy(
+                        isBooting = false,
+                        currentUser = user,
+                        errorMessage = null
+                    )
+                }
+                .onFailure {
+                    _uiState.value = _uiState.value.copy(
+                        isBooting = false,
+                        currentUser = null
+                    )
+                }
+        }
+    }
+
+    fun googleRedirect() {
+        viewModelScope.launch {
+            _uiState.value = _uiState.value.copy(
+                isLoading = true,
+                googleRedirectUrl = null,
+                errorMessage = null
+            )
+
+            repository.googleRedirect()
                 .onSuccess { url ->
-                    _uiState.value = AuthUiState(
+                    _uiState.value = _uiState.value.copy(
+                        isLoading = false,
                         googleRedirectUrl = url
                     )
                 }
                 .onFailure { error ->
-                    _uiState.value = AuthUiState(
-                        errorMessage = error.message
-                            ?: "Gagal mendapatkan URL Google."
+                    _uiState.value = _uiState.value.copy(
+                        isLoading = false,
+                        errorMessage = error.message ?: "Gagal mendapatkan URL Google."
                     )
                 }
         }
     }
 
-    fun googleCallback(request: GoogleCallbackRequestDto) {
-        viewModelScope.launch {
-            _uiState.value = AuthUiState(isLoading = true)
+    fun clearGoogleRedirectUrl() {
+        if (_uiState.value.googleRedirectUrl != null) {
+            _uiState.value = _uiState.value.copy(googleRedirectUrl = null)
+        }
+    }
 
-            repository.googleCallback(request)
-                .onSuccess { response ->
-                    repository.getCurrentUser()
-                        .onSuccess { user ->
-                            _uiState.value = AuthUiState(
-                                loginResponse = response,
-                                currentUser = user
-                            )
-                        }
-                        .onFailure { error ->
-                            _uiState.value = AuthUiState(
-                                errorMessage = error.message
-                                    ?: "Gagal mengambil profil pengguna."
-                            )
-                        }
+    fun googleCallback(code: String) {
+        viewModelScope.launch {
+            _uiState.value = _uiState.value.copy(
+                isBooting = false,
+                isLoading = true,
+                googleRedirectUrl = null,
+                errorMessage = null
+            )
+
+            repository.googleCallback(code)
+                .onSuccess { user ->
+                    _uiState.value = _uiState.value.copy(
+                        isLoading = false,
+                        currentUser = user,
+                        errorMessage = null
+                    )
                 }
                 .onFailure { error ->
-                    _uiState.value = AuthUiState(
-                        errorMessage = error.message
-                            ?: "Autentikasi gagal."
+                    _uiState.value = _uiState.value.copy(
+                        isLoading = false,
+                        currentUser = null,
+                        errorMessage = error.message ?: "Autentikasi gagal."
                     )
                 }
         }
     }
 
-    fun exchangeCode(code: String) {
-        viewModelScope.launch {
-            _uiState.value = AuthUiState(isLoading = true)
+    fun setAuthError(message: String) {
+        _uiState.value = _uiState.value.copy(
+            isBooting = false,
+            isLoading = false,
+            errorMessage = message
+        )
+    }
 
-            repository.exchangeCode(code)
-                .onSuccess { response ->
-                    repository.getCurrentUser()
-                        .onSuccess { user ->
-                            _uiState.value = AuthUiState(
-                                loginResponse = response,
-                                currentUser = user
-                            )
-                        }
-                        .onFailure { error ->
-                            _uiState.value = AuthUiState(
-                                errorMessage = error.message
-                                    ?: "Gagal mengambil profil pengguna."
-                            )
-                        }
+    fun refreshCurrentUser() {
+        viewModelScope.launch {
+            repository.getCurrentUser()
+                .onSuccess { user ->
+                    _uiState.value = _uiState.value.copy(currentUser = user)
                 }
                 .onFailure { error ->
-                    _uiState.value = AuthUiState(
-                        errorMessage = error.message
-                            ?: "Autentikasi gagal."
+                    if (error is com.example.sipad.data.remote.UnauthorizedException) {
+                        _uiState.value = AuthUiState(errorMessage = error.message)
+                    }
+                }
+        }
+    }
+
+    fun loadDevUsers() {
+        if (!BuildConfig.DEBUG) return
+        viewModelScope.launch {
+            repository.getDevUsers()
+                .onSuccess { users ->
+                    _uiState.value = _uiState.value.copy(devUsers = users)
+                }
+        }
+    }
+
+    fun loginWithDevAccount(email: String) {
+        if (!BuildConfig.DEBUG) return
+        viewModelScope.launch {
+            _uiState.value = _uiState.value.copy(isDevLoading = true, errorMessage = null)
+            repository.loginWithDevAccount(email)
+                .onSuccess { user ->
+                    _uiState.value = _uiState.value.copy(
+                        isDevLoading = false,
+                        currentUser = user,
+                        errorMessage = null
                     )
                 }
+                .onFailure { error ->
+                    _uiState.value = _uiState.value.copy(
+                        isDevLoading = false,
+                        errorMessage = error.message ?: "Gagal login akun uji."
+                    )
+                }
+        }
+    }
+
+    fun handleUnauthorized(message: String? = null) {
+        viewModelScope.launch {
+            repository.logout()
+            _uiState.value = AuthUiState(
+                errorMessage = message ?: "Sesi login berakhir. Silakan login kembali."
+            )
         }
     }
 
     fun logout() {
-        repository.logout()
-        _uiState.value = AuthUiState()
+        viewModelScope.launch {
+            repository.logout()
+            _uiState.value = AuthUiState()
+        }
     }
 }

@@ -1,24 +1,31 @@
 package com.example.sipad
 
-import com.example.sipad.data.remote.AuthTokenManager
+import com.example.sipad.data.remote.ApiErrorParser
 import com.example.sipad.data.remote.ApiService
-import com.example.sipad.data.remote.dto.ExchangeCodeRequestDto
+import com.example.sipad.data.remote.AuthTokenManager
+import com.example.sipad.data.remote.UnauthorizedException
+import com.example.sipad.data.remote.dto.DevGenerateTokenRequestDto
+import com.example.sipad.data.remote.dto.DevUserDto
 import com.example.sipad.data.remote.dto.GoogleCallbackRequestDto
-import com.example.sipad.data.remote.dto.LoginResponseDto
 import com.example.sipad.data.remote.dto.UserDto
 
 class AuthRepository(
     private val apiService: ApiService
 ) {
 
+    fun hasSavedToken(): Boolean = !AuthTokenManager.getToken().isNullOrBlank()
+
     suspend fun googleRedirect(
-        redirectUri: String? = null
+        redirectUri: String = BuildConfig.GOOGLE_REDIRECT_URI
     ): Result<String> {
         return runCatching {
-            val response = apiService.googleRedirect(redirectUri)
+            val response = apiService.googleRedirect(
+                redirectUri = redirectUri,
+                platform = "mobile"
+            )
 
             if (!response.isSuccessful) {
-                throw Exception("Gagal mendapatkan URL Google.")
+                throw ApiErrorParser.toException(response, "Gagal mendapatkan URL Google.")
             }
 
             val body = response.body()
@@ -33,43 +40,19 @@ class AuthRepository(
     }
 
     suspend fun googleCallback(
-        request: GoogleCallbackRequestDto
-    ): Result<LoginResponseDto> {
+        code: String,
+        redirectUri: String = BuildConfig.GOOGLE_REDIRECT_URI
+    ): Result<UserDto> {
         return runCatching {
-            val response = apiService.googleCallback(request)
-
-            if (!response.isSuccessful) {
-                throw Exception("Autentikasi gagal: HTTP ${response.code()}")
-            }
-
-            val body = response.body()
-                ?: throw Exception("Response dari server kosong.")
-
-            if (body.status != "success") {
-                throw Exception(body.message)
-            }
-
-            val token = body.token
-                ?: throw Exception("Token autentikasi tidak ditemukan.")
-
-            AuthTokenManager.saveToken(token)
-
-            body
-        }
-    }
-
-    suspend fun exchangeCode(
-        code: String
-    ): Result<LoginResponseDto> {
-        return runCatching {
-            val request = ExchangeCodeRequestDto(code = code)
-
-            val response = apiService.exchangeCode(request)
-
-            if (!response.isSuccessful) {
-                throw Exception(
-                    "Autentikasi gagal: HTTP ${response.code()}"
+            val response = apiService.googleCallback(
+                GoogleCallbackRequestDto(
+                    code = code,
+                    redirectUri = redirectUri
                 )
+            )
+
+            if (!response.isSuccessful) {
+                throw ApiErrorParser.toException(response, "Autentikasi Google gagal.")
             }
 
             val body = response.body()
@@ -84,7 +67,9 @@ class AuthRepository(
 
             AuthTokenManager.saveToken(token)
 
-            body
+            val user = getCurrentUser().getOrElse { body.user ?: throw it }
+            ensureStudentRole(user)
+            user
         }
     }
 
@@ -93,9 +78,11 @@ class AuthRepository(
             val response = apiService.getCurrentUser()
 
             if (!response.isSuccessful) {
-                throw Exception(
-                    "Gagal mengambil profil pengguna: HTTP ${response.code()}"
-                )
+                val ex = ApiErrorParser.toException(response, "Gagal mengambil profil pengguna.")
+                if (ex is UnauthorizedException) {
+                    AuthTokenManager.clearToken()
+                }
+                throw ex
             }
 
             val body = response.body()
@@ -105,12 +92,58 @@ class AuthRepository(
                 throw Exception(body.message)
             }
 
-            body.data
+            val user = body.data
                 ?: throw Exception("Data pengguna tidak ditemukan.")
+
+            ensureStudentRole(user)
+            user
         }
     }
 
-    fun logout() {
+    suspend fun getDevUsers(): Result<List<DevUserDto>> {
+        return runCatching {
+            val response = apiService.getDevUsers()
+            if (!response.isSuccessful) {
+                throw ApiErrorParser.toException(response, "Gagal memuat daftar akun uji.")
+            }
+            val body = response.body() ?: throw Exception("Response kosong.")
+            body.data.orEmpty()
+        }
+    }
+
+    suspend fun loginWithDevAccount(email: String): Result<UserDto> {
+        return runCatching {
+            val response = apiService.devGenerateToken(
+                DevGenerateTokenRequestDto(email = email, role = "student")
+            )
+            if (!response.isSuccessful) {
+                throw ApiErrorParser.toException(response, "Gagal masuk dengan akun uji.")
+            }
+            val body = response.body() ?: throw Exception("Response kosong.")
+            val token = body.token ?: throw Exception("Token uji tidak ditemukan.")
+
+            AuthTokenManager.saveToken(token)
+
+            val user = getCurrentUser().getOrElse { body.user ?: throw it }
+            ensureStudentRole(user)
+            user
+        }
+    }
+
+    suspend fun logout() {
+        runCatching { apiService.logout() }
         AuthTokenManager.clearToken()
+    }
+
+    private suspend fun ensureStudentRole(user: UserDto) {
+        val role = user.userRole.trim().lowercase()
+        if (role != "student") {
+            runCatching { apiService.logout() }
+            AuthTokenManager.clearToken()
+            val roleLabel = user.roleLabel ?: user.userRole
+            throw Exception(
+                "Aplikasi mobile SIPAD hanya untuk akun Mahasiswa. Silakan gunakan portal web untuk peran $roleLabel."
+            )
+        }
     }
 }

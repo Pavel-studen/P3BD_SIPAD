@@ -1,24 +1,22 @@
 package com.example.sipad
 
-import android.graphics.Bitmap
-import android.graphics.BitmapFactory
-import android.graphics.Matrix
-import android.media.ExifInterface
-import android.net.Uri
+import android.provider.OpenableColumns
+import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.filled.ArrowDropDown
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.UnfoldMore
 import androidx.compose.material3.*
@@ -27,188 +25,115 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.navigation.NavController
+import com.example.sipad.data.remote.dto.RoleDto
+import com.example.sipad.data.remote.dto.UserDto
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
-import java.io.File
-import java.util.UUID
+import kotlinx.coroutines.withContext
+import okhttp3.MediaType.Companion.toMediaTypeOrNull
+import okhttp3.MultipartBody
+import okhttp3.RequestBody.Companion.toRequestBody
 
-private val warnaBiru = Color(0xFF1976D2)
-private val warnaBiruTua = Color(0xFF1E3A8A)
-private val warnaBiruMuda = Color(0xFF93C5FD)
-private val warnaTeks = Color(0xFF475569)
-
-private val daftarRole = listOf(
-    "Project Manager",
-    "UI/UX Designer",
-    "Frontend Developer",
-    "Backend Developer"
-)
-
-// Warna & gaya mengikuti desain "Profil & Pilih Peran".
-private val ProfilBiru = Color(0xFF0675DD)
-private val ProfilLabel = Color(0xFF46608C)
-private val ProfilIsi = Color(0xFF5B6B80)
-private val ProfilBiruMuda = Color(0xFFEAF4FD)
-private val ProfilFieldShape = RoundedCornerShape(14.dp)
+private val ProfilBiru = Color(0xFF0773DF)
+private val ProfilLabel = Color(0xFF486284)
+private val ProfilIsi = Color(0xFF3F4F63)
+private val ProfilMuted = Color(0xFF5F7693)
+private val ProfilBiruMuda = Color(0xFFEDF5FE)
+private val ProfilBorder = Color(0xFF83B9EF)
+private val ProfilGreen = Color(0xFF308242)
+private val ProfilAmber = Color(0xFFD97706)
+private val ProfilFieldShape = RoundedCornerShape(10.dp)
 
 @Composable
 private fun profilFieldColors() = OutlinedTextFieldDefaults.colors(
     focusedBorderColor = ProfilBiru,
     unfocusedBorderColor = ProfilBiru,
-    disabledBorderColor = ProfilBiru.copy(alpha = 0.4f),
+    disabledBorderColor = ProfilBorder,
     focusedTextColor = ProfilIsi,
     unfocusedTextColor = ProfilIsi,
-    disabledTextColor = ProfilIsi,
-    focusedPlaceholderColor = ProfilIsi.copy(alpha = 0.6f),
-    unfocusedPlaceholderColor = ProfilIsi.copy(alpha = 0.6f),
+    disabledTextColor = ProfilMuted,
+    focusedPlaceholderColor = ProfilMuted.copy(alpha = 0.65f),
+    unfocusedPlaceholderColor = ProfilMuted.copy(alpha = 0.65f),
     cursorColor = ProfilBiru
 )
 
-@Composable
-private fun LabelProfil(text: String) {
-    Text(
-        text = text,
-        fontSize = 18.sp,
-        fontWeight = FontWeight.SemiBold,
-        color = ProfilLabel
-    )
-}
-
-@Composable
-private fun KolomProfil(
-    label: String,
-    value: String,
-    onValueChange: (String) -> Unit = {},
-    readOnly: Boolean = true,
-    placeholder: String? = null,
-    keyboardType: KeyboardType = KeyboardType.Text
-) {
-    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        LabelProfil(label)
-
-        OutlinedTextField(
-            value = value,
-            onValueChange = onValueChange,
-            readOnly = readOnly,
-            singleLine = true,
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(64.dp),
-            shape = ProfilFieldShape,
-            colors = profilFieldColors(),
-            textStyle = androidx.compose.ui.text.TextStyle(fontSize = 17.sp),
-            placeholder = if (placeholder != null) {
-                { Text(placeholder, fontSize = 17.sp) }
-            } else {
-                null
-            },
-            keyboardOptions = KeyboardOptions(keyboardType = keyboardType)
-        )
-    }
-}
-
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ProfilScreen(
     navController: NavController,
-    currentUser: com.example.sipad.data.remote.dto.UserDto? = null,
-    mahasiswaViewModel: MahasiswaViewModel
+    currentUser: UserDto?,
+    profilingViewModel: ProfilingViewModel,
+    onAvatarUpdated: () -> Unit = {}
 ) {
     val context = LocalContext.current
-    val nim = currentUser?.studentProfile?.nim.orEmpty()
-
-    val mahasiswa by mahasiswaViewModel
-        .getMahasiswaByNim(nim)
-        .collectAsState(initial = null)
-
     val scope = rememberCoroutineScope()
+    val uiState by profilingViewModel.uiState.collectAsState()
 
-    var roleUtama by remember { mutableStateOf("") }
-    var roleKedua by remember { mutableStateOf("") }
-    var linkPortofolio by remember { mutableStateOf("") }
-    var fotoPath by remember { mutableStateOf<String?>(null) }
-    var errorMessage by remember { mutableStateOf("") }
-    var sedangMenyimpan by remember { mutableStateOf(false) }
-    var dataSudahDimuat by remember { mutableStateOf(false) }
-
-    // Isi form dari database hanya sekali, agar pilihan yang sedang diisi
-    // tidak tertimpa saat data di database berubah (mis. setelah foto disimpan).
-    LaunchedEffect(mahasiswa) {
-        val data = mahasiswa
-        if (data != null && !dataSudahDimuat) {
-            roleUtama = data.roleUtama
-            roleKedua = data.roleKedua
-            linkPortofolio = data.portfolioUri.orEmpty()
-            fotoPath = data.fotoProfilUri
-            dataSudahDimuat = true
-        }
+    LaunchedEffect(currentUser?.id) {
+        profilingViewModel.loadProfiling(currentUser = currentUser)
     }
 
-    // Angkatan tidak diinput manual: pakai data tersimpan, atau dua digit awal NIM.
-    val angkatan = remember(mahasiswa, nim) {
-        mahasiswa?.angkatan?.takeIf { it.isNotBlank() }
-            ?: Regex("^(\\d{2})/").find(nim)?.groupValues?.get(1).orEmpty()
-    }
+    val isLocked = uiState.config?.isLocked == true
+    val isBypass = uiState.config?.isBypass == true || uiState.config?.role2Status == "disabled"
+    val isRole2Required = !isBypass && uiState.config?.isRole2Required == true
 
-    // Pemilih foto profil (disalin ke penyimpanan internal aplikasi).
-    val pemilihFoto = rememberLauncherForActivityResult(
+    val role1 = uiState.roles.firstOrNull { it.id == uiState.role1Id }
+    val role2 = if (isBypass) null else uiState.roles.firstOrNull { it.id == uiState.role2Id }
+    val nimStatus = StudentLogicUtils.parseNimStatus(uiState.nim)
+
+    val avatarPicker = rememberLauncherForActivityResult(
         ActivityResultContracts.OpenDocument()
-    ) { uri: Uri? ->
-        if (uri != null) {
+    ) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        scope.launch {
             try {
-                val jenis = context.contentResolver.getType(uri).orEmpty()
-                val ekstensi = when {
-                    "png" in jenis -> "png"
-                    "webp" in jenis -> "webp"
-                    else -> "jpg"
+                val mimeType = context.contentResolver.getType(uri).orEmpty()
+                if (mimeType !in listOf("image/jpeg", "image/jpg", "image/png", "image/webp")) {
+                    profilingViewModel.setValidationError("Format foto profil harus JPG, JPEG, PNG, atau WEBP.")
+                    return@launch
                 }
 
-                // NIM bisa berisi karakter "/" (mis. 25/123456/SV/56427) yang
-                // dianggap pemisah folder, sehingga file gagal dibuat.
-                // Karena itu nama file dibersihkan dulu.
-                val namaAman = nim
-                    .replace(Regex("[^A-Za-z0-9]"), "_")
-                    .ifBlank { "profil" }
+                val fileName = context.contentResolver.query(
+                    uri,
+                    arrayOf(OpenableColumns.DISPLAY_NAME),
+                    null,
+                    null,
+                    null
+                )?.use { cursor ->
+                    if (cursor.moveToFirst()) {
+                        cursor.getString(cursor.getColumnIndexOrThrow(OpenableColumns.DISPLAY_NAME))
+                    } else null
+                } ?: "avatar.jpg"
 
-                val tujuan = File(
-                    context.filesDir,
-                    "foto_${namaAman}_${UUID.randomUUID()}.$ekstensi"
+                val bytes = withContext(Dispatchers.IO) {
+                    context.contentResolver.openInputStream(uri)?.use { it.readBytes() }
+                } ?: throw IllegalStateException("File foto tidak dapat dibaca.")
+
+                if (bytes.size > 2 * 1024 * 1024) {
+                    profilingViewModel.setValidationError("Ukuran foto profil maksimal 2 MB.")
+                    return@launch
+                }
+
+                val part = MultipartBody.Part.createFormData(
+                    "avatar",
+                    fileName,
+                    bytes.toRequestBody(mimeType.toMediaTypeOrNull())
                 )
-
-                val input = context.contentResolver.openInputStream(uri)
-                    ?: throw IllegalStateException("File tidak dapat dibaca.")
-
-                input.use { masuk ->
-                    tujuan.outputStream().use { keluar ->
-                        masuk.copyTo(keluar)
-                    }
+                profilingViewModel.uploadAvatar(part) {
+                    Toast.makeText(context, "Foto profil berhasil diperbarui.", Toast.LENGTH_SHORT).show()
+                    onAvatarUpdated()
                 }
-
-                // Hapus foto lama agar penyimpanan tidak menumpuk.
-                fotoPath?.let { lama ->
-                    if (lama != tujuan.absolutePath) File(lama).delete()
-                }
-
-                fotoPath = tujuan.absolutePath
-
-                // Simpan juga ke database supaya foto tidak hilang
-                // walaupun pengguna keluar sebelum menekan "Selanjutnya".
-                mahasiswa?.let {
-                    mahasiswaViewModel.updateMahasiswa(
-                        it.copy(fotoProfilUri = tujuan.absolutePath)
-                    )
-                }
-
-                errorMessage = ""
             } catch (e: Exception) {
-                errorMessage = "Gagal menyimpan foto profil: ${e.message}"
+                profilingViewModel.setValidationError("Gagal mengunggah foto profil: ${e.message}")
             }
         }
     }
@@ -218,188 +143,295 @@ fun ProfilScreen(
             .fillMaxSize()
             .background(Color.White)
     ) {
-        ProfilTopBar(onBackClick = { navController.popBackStack() })
+        SIPADTopAppBar(
+            title = "Profil & Pilih Peran",
+            onBackClick = { navController.popBackStack() }
+        )
+
+        if (uiState.isLoading && !uiState.hasLoaded) {
+            Box(
+                modifier = Modifier.fillMaxSize(),
+                contentAlignment = Alignment.Center
+            ) {
+                CircularProgressIndicator(color = ProfilBiru)
+            }
+            return@Column
+        }
 
         Column(
             modifier = Modifier
                 .weight(1f)
                 .fillMaxWidth()
                 .verticalScroll(rememberScrollState())
-                .padding(horizontal = 24.dp, vertical = 28.dp),
-            verticalArrangement = Arrangement.spacedBy(24.dp)
+                .padding(horizontal = 22.dp, vertical = 20.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
-            // ---- Foto & identitas ----
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(bottom = 8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(18.dp)
-            ) {
-                val bitmap = remember(fotoPath) {
-                    fotoPath?.let { muatBitmapFoto(it)?.asImageBitmap() }
-                }
-
-                Box(
-                    modifier = Modifier
-                        .size(100.dp)
-                        .clip(CircleShape)
-                        .background(ProfilBiruMuda)
-                        .clickable { pemilihFoto.launch(arrayOf("image/*")) },
-                    contentAlignment = Alignment.Center
+            if (isLocked) {
+                Card(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(10.dp),
+                    colors = CardDefaults.cardColors(containerColor = Color(0xFFF0F7FF)),
+                    border = BorderStroke(1.dp, ProfilBorder)
                 ) {
-                    if (bitmap != null) {
-                        Image(
-                            bitmap = bitmap,
-                            contentDescription = "Foto profil",
-                            contentScale = androidx.compose.ui.layout.ContentScale.Crop,
-                            modifier = Modifier.fillMaxSize()
-                        )
-                    } else {
+                    Row(
+                        modifier = Modifier.padding(12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
                         Icon(
-                            imageVector = Icons.Default.Person,
-                            contentDescription = "Foto profil",
-                            tint = ProfilBiru,
-                            modifier = Modifier.size(52.dp)
+                            imageVector = Icons.Default.Lock,
+                            contentDescription = null,
+                            tint = Color(0xFF045DDA),
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Text(
+                            text = "Form profiling telah dikunci oleh dosen pengampu. Data profil hanya dapat dilihat.",
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Medium,
+                            color = Color(0xFF045DDA)
                         )
                     }
+                }
+            }
+
+            // ---- Avatar & Nama ----
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(16.dp)
+            ) {
+                RemoteAvatarImage(
+                    rawUrl = uiState.avatarLink ?: currentUser?.avatarLink,
+                    contentDescription = "Foto Profil Mahasiswa",
+                    modifier = Modifier
+                        .size(80.dp)
+                        .clip(CircleShape)
+                        .background(ProfilBiruMuda)
+                        .clickable(enabled = !isLocked && !uiState.isUploadingAvatar) {
+                            avatarPicker.launch(arrayOf("image/jpeg", "image/png", "image/webp"))
+                        }
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Person,
+                        contentDescription = "Foto profil",
+                        tint = ProfilBiru,
+                        modifier = Modifier.size(42.dp)
+                    )
                 }
 
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = currentUser?.name ?: "Nama belum tersedia",
-                        fontSize = 20.sp,
+                        text = uiState.name.ifBlank { currentUser?.name ?: "Mahasiswa" },
+                        fontSize = 18.sp,
                         fontWeight = FontWeight.Bold,
                         color = ProfilLabel
                     )
-
-                    Spacer(Modifier.height(6.dp))
-
+                    Spacer(modifier = Modifier.height(4.dp))
                     Text(
-                        text = "Upload Your Best Look!",
-                        fontSize = 17.sp,
-                        color = ProfilBiru,
-                        modifier = Modifier.clickable {
-                            pemilihFoto.launch(arrayOf("image/*"))
+                        text = if (uiState.isUploadingAvatar) {
+                            "Mengunggah foto..."
+                        } else {
+                            "Upload Your Best Look!"
+                        },
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = if (isLocked) ProfilMuted else ProfilBiru,
+                        modifier = Modifier.clickable(enabled = !isLocked && !uiState.isUploadingAvatar) {
+                            avatarPicker.launch(arrayOf("image/jpeg", "image/png", "image/webp"))
                         }
                     )
                 }
             }
 
-            KolomProfil(label = "Nama", value = currentUser?.name.orEmpty())
-
-            KolomProfil(label = "Email", value = currentUser?.email.orEmpty())
-
-            KolomProfil(label = "Angkatan", value = angkatan)
-
-            DropdownRoleProfil(
-                label = "Role utama",
-                selectedRole = roleUtama,
-                options = daftarRole,
-                onRoleSelected = {
-                    roleUtama = it
-                    if (roleKedua == it) roleKedua = ""
-                    errorMessage = ""
-                }
-            )
-
-            DropdownRoleProfil(
-                label = "Role kedua",
-                selectedRole = roleKedua,
-                options = daftarRole.filter { it != roleUtama },
-                onRoleSelected = {
-                    roleKedua = it
-                    errorMessage = ""
-                }
-            )
-
-            // Portofolio berupa link, bukan unggah file.
-            KolomProfil(
-                label = "Portofolio",
-                value = linkPortofolio,
-                onValueChange = {
-                    linkPortofolio = it
-                    errorMessage = ""
-                },
-                readOnly = false,
-                placeholder = "https://github.com/username",
-                keyboardType = KeyboardType.Uri
-            )
-
-            if (errorMessage.isNotBlank()) {
-                Text(
-                    text = errorMessage,
-                    color = MaterialTheme.colorScheme.error,
-                    fontSize = 14.sp
+            // ---- Nama ----
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text("Nama", fontSize = 14.sp, fontWeight = FontWeight.Bold, color = ProfilLabel)
+                OutlinedTextField(
+                    value = uiState.name,
+                    onValueChange = { profilingViewModel.updateName(it) },
+                    readOnly = isLocked,
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = ProfilFieldShape,
+                    colors = profilFieldColors(),
+                    textStyle = TextStyle(fontSize = 15.sp),
+                    placeholder = { Text("Nama Kamu siapa?", fontSize = 14.sp) }
                 )
             }
 
-            Button(
-                onClick = {
-                    when {
-                        nim.isBlank() -> {
-                            errorMessage = "NIM mahasiswa tidak ditemukan dari akun login."
+            // ---- Email (read-only) ----
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text("Email", fontSize = 14.sp, fontWeight = FontWeight.Bold, color = ProfilLabel)
+                OutlinedTextField(
+                    value = uiState.email.ifBlank { currentUser?.email.orEmpty() },
+                    onValueChange = {},
+                    readOnly = true,
+                    enabled = false,
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = ProfilFieldShape,
+                    colors = profilFieldColors(),
+                    textStyle = TextStyle(fontSize = 15.sp)
+                )
+            }
+
+            // ---- NIM / Angkatan ----
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text("NIM / Angkatan", fontSize = 14.sp, fontWeight = FontWeight.Bold, color = ProfilLabel)
+                OutlinedTextField(
+                    value = uiState.nim,
+                    onValueChange = { profilingViewModel.updateNim(it) },
+                    readOnly = isLocked,
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = ProfilFieldShape,
+                    colors = profilFieldColors(),
+                    textStyle = TextStyle(fontSize = 15.sp),
+                    placeholder = { Text("21/471001/SV/19001", fontSize = 14.sp) }
+                )
+                val nimHelperText = when {
+                    nimStatus.empty -> "Format NIM UGM: 21/471001/SV/19001"
+                    nimStatus.valid -> "Format NIM valid • Angkatan ${nimStatus.angkatan}"
+                    else -> "Gunakan format NIM UGM: 21/471001/SV/19001"
+                }
+                val nimHelperColor = when {
+                    nimStatus.empty -> ProfilMuted
+                    nimStatus.valid -> ProfilGreen
+                    else -> ProfilAmber
+                }
+                Text(
+                    text = nimHelperText,
+                    fontSize = 11.sp,
+                    fontWeight = if (nimStatus.empty) FontWeight.Normal else FontWeight.Medium,
+                    color = nimHelperColor
+                )
+            }
+
+            // ---- Role Utama ----
+            RoleDropdownField(
+                label = "Role utama",
+                selectedRole = role1,
+                options = uiState.roles,
+                enabled = !isLocked,
+                placeholder = "Pilih Role Utama",
+                onRoleSelected = { profilingViewModel.selectRole1(it.id) }
+            )
+
+            // ---- Role Kedua (Bypass vs Wajib/Opsional) ----
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text("Role kedua", fontSize = 14.sp, fontWeight = FontWeight.Bold, color = ProfilLabel)
+                    if (isRole2Required && role2 == null) {
+                        Text(
+                            text = "Wajib",
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = ProfilBiru,
+                            modifier = Modifier
+                                .background(Color(0xFFE6F2FF), RoundedCornerShape(4.dp))
+                                .padding(horizontal = 6.dp, vertical = 2.dp)
+                        )
+                    }
+                }
+
+                if (isBypass) {
+                    Surface(
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = ProfilFieldShape,
+                        color = Color(0xFFF8FAFC),
+                        border = BorderStroke(1.dp, ProfilBorder)
+                    ) {
+                        Text(
+                            text = "Gabisa ambil role kedua :(",
+                            fontSize = 14.sp,
+                            fontStyle = FontStyle.Italic,
+                            color = Color(0xFF64748B),
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 15.dp)
+                        )
+                    }
+                } else {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Box(modifier = Modifier.weight(1f)) {
+                            RoleDropdownField(
+                                label = null,
+                                selectedRole = role2,
+                                options = uiState.roles.filter { it.id != uiState.role1Id },
+                                enabled = !isLocked,
+                                placeholder = "Pilih Role Kedua",
+                                onRoleSelected = { profilingViewModel.selectRole2(it.id) }
+                            )
                         }
-
-                        roleUtama.isBlank() || roleKedua.isBlank() -> {
-                            errorMessage = "Pilih Role Utama dan Role Kedua terlebih dahulu."
-                        }
-
-                        roleUtama == roleKedua -> {
-                            errorMessage = "Role Utama dan Role Kedua tidak boleh sama."
-                        }
-
-                        linkPortofolio.isNotBlank() &&
-                                !linkPortofolio.startsWith("https://") &&
-                                !linkPortofolio.startsWith("http://") -> {
-                            errorMessage = "Link portofolio harus diawali http:// atau https://."
-                        }
-
-                        else -> {
-                            sedangMenyimpan = true
-
-                            scope.launch {
-                                try {
-                                    val dataLama = mahasiswa
-
-                                    val dataBaru = MahasiswaEntity(
-                                        nim = nim,
-                                        nama = currentUser?.name.orEmpty(),
-                                        email = currentUser?.email.orEmpty(),
-                                        angkatan = angkatan,
-                                        roleUtama = roleUtama,
-                                        roleKedua = roleKedua,
-                                        skillset = dataLama?.skillset.orEmpty(),
-                                        portfolioUri = linkPortofolio,
-                                        fotoProfilUri = fotoPath,
-                                        hasSubmitted = dataLama?.hasSubmitted ?: false,
-                                        isFinalized = dataLama?.isFinalized ?: false
-                                    )
-
-                                    mahasiswaViewModel.saveMahasiswa(dataBaru)
-                                    navController.navigate("skillset")
-                                } catch (e: Exception) {
-                                    errorMessage = "Gagal menyimpan profil: ${e.message}"
-                                } finally {
-                                    sedangMenyimpan = false
-                                }
+                        if (role2 != null && !isRole2Required && !isLocked) {
+                            IconButton(
+                                onClick = { profilingViewModel.selectRole2(null) }
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Close,
+                                    contentDescription = "Hapus pilihan role ke-2",
+                                    tint = ProfilMuted
+                                )
                             }
                         }
                     }
+                }
+            }
+
+            // ---- Portofolio ----
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text("Portofolio", fontSize = 14.sp, fontWeight = FontWeight.Bold, color = ProfilLabel)
+                OutlinedTextField(
+                    value = uiState.portfolioLink,
+                    onValueChange = { profilingViewModel.updatePortfolioLink(it) },
+                    readOnly = isLocked,
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = ProfilFieldShape,
+                    colors = profilFieldColors(),
+                    textStyle = TextStyle(fontSize = 15.sp),
+                    placeholder = { Text("https://github.com/...", fontSize = 14.sp) },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri)
+                )
+            }
+
+            if (!uiState.errorMessage.isNullOrBlank()) {
+                Text(
+                    text = uiState.errorMessage.orEmpty(),
+                    color = MaterialTheme.colorScheme.error,
+                    fontSize = 13.sp
+                )
+            }
+
+            Spacer(modifier = Modifier.height(4.dp))
+
+            Button(
+                onClick = {
+                    val validationError = profilingViewModel.validateProfileStep()
+                    if (validationError != null) {
+                        profilingViewModel.setValidationError(validationError)
+                    } else {
+                        navController.navigate("skillset")
+                    }
                 },
-                enabled = !sedangMenyimpan,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(64.dp),
+                    .height(52.dp),
                 colors = ButtonDefaults.buttonColors(
                     containerColor = ProfilBiru,
                     contentColor = Color.White
                 ),
-                shape = RoundedCornerShape(14.dp)
+                shape = RoundedCornerShape(10.dp)
             ) {
                 Text(
-                    if (sedangMenyimpan) "Menyimpan..." else "Selanjutnya",
-                    fontSize = 22.sp,
+                    text = "Selanjutnya",
+                    fontSize = 16.sp,
                     fontWeight = FontWeight.SemiBold
                 )
             }
@@ -407,107 +439,39 @@ fun ProfilScreen(
     }
 }
 
-/**
- * Membaca foto dari penyimpanan internal dengan ukuran diperkecil
- * (agar hemat memori) dan memutarnya sesuai data EXIF.
- */
-private fun muatBitmapFoto(path: String, sisiMaks: Int = 600): Bitmap? {
-    return try {
-        val batas = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-        BitmapFactory.decodeFile(path, batas)
-
-        var skala = 1
-        while (
-            batas.outWidth / (skala * 2) >= sisiMaks &&
-            batas.outHeight / (skala * 2) >= sisiMaks
-        ) {
-            skala *= 2
-        }
-
-        val opsi = BitmapFactory.Options().apply { inSampleSize = skala }
-        val bitmap = BitmapFactory.decodeFile(path, opsi) ?: return null
-
-        val derajat = when (
-            ExifInterface(path).getAttributeInt(
-                ExifInterface.TAG_ORIENTATION,
-                ExifInterface.ORIENTATION_NORMAL
-            )
-        ) {
-            ExifInterface.ORIENTATION_ROTATE_90 -> 90f
-            ExifInterface.ORIENTATION_ROTATE_180 -> 180f
-            ExifInterface.ORIENTATION_ROTATE_270 -> 270f
-            else -> 0f
-        }
-
-        if (derajat == 0f) {
-            bitmap
-        } else {
-            Bitmap.createBitmap(
-                bitmap, 0, 0, bitmap.width, bitmap.height,
-                Matrix().apply { postRotate(derajat) },
-                true
-            )
-        }
-    } catch (e: Exception) {
-        null
-    }
-}
-
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun ProfilTopBar(onBackClick: () -> Unit) {
-    TopAppBar(
-        title = {
-            Text(
-                text = "Profil & Pilih Peran",
-                color = Color.White,
-                fontSize = 22.sp,
-                fontWeight = FontWeight.Normal
-            )
-        },
-        navigationIcon = {
-            IconButton(onClick = onBackClick) {
-                Icon(
-                    Icons.AutoMirrored.Filled.ArrowBack,
-                    contentDescription = "Kembali",
-                    tint = Color.White
-                )
-            }
-        },
-        colors = TopAppBarDefaults.topAppBarColors(containerColor = ProfilBiru)
-    )
-}
-
-@Composable
-fun DropdownRoleProfil(
-    label: String,
-    selectedRole: String,
-    options: List<String>,
-    onRoleSelected: (String) -> Unit
+private fun RoleDropdownField(
+    label: String?,
+    selectedRole: RoleDto?,
+    options: List<RoleDto>,
+    enabled: Boolean,
+    placeholder: String,
+    onRoleSelected: (RoleDto) -> Unit
 ) {
     var expanded by remember { mutableStateOf(false) }
 
-    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        LabelProfil(label)
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        if (label != null) {
+            Text(label, fontSize = 14.sp, fontWeight = FontWeight.Bold, color = ProfilLabel)
+        }
 
         Box(modifier = Modifier.fillMaxWidth()) {
             OutlinedTextField(
-                value = selectedRole,
+                value = selectedRole?.let { StudentLogicUtils.roleShortLabel(it.code, it.name) }.orEmpty(),
                 onValueChange = {},
                 readOnly = true,
+                enabled = enabled,
                 singleLine = true,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(64.dp),
+                modifier = Modifier.fillMaxWidth(),
                 shape = ProfilFieldShape,
                 colors = profilFieldColors(),
-                textStyle = androidx.compose.ui.text.TextStyle(fontSize = 17.sp),
-                placeholder = { Text("Pilih role", fontSize = 17.sp) },
+                textStyle = TextStyle(fontSize = 15.sp),
+                placeholder = { Text(placeholder, fontSize = 14.sp) },
                 trailingIcon = {
                     Icon(
                         imageVector = Icons.Default.UnfoldMore,
-                        contentDescription = "Pilih $label",
-                        tint = ProfilIsi
+                        contentDescription = null,
+                        tint = ProfilMuted
                     )
                 }
             )
@@ -519,7 +483,12 @@ fun DropdownRoleProfil(
             ) {
                 options.forEach { option ->
                     DropdownMenuItem(
-                        text = { Text(option, color = ProfilLabel) },
+                        text = {
+                            Text(
+                                text = StudentLogicUtils.roleShortLabel(option.code, option.name),
+                                color = ProfilLabel
+                            )
+                        },
                         onClick = {
                             onRoleSelected(option)
                             expanded = false
@@ -528,52 +497,100 @@ fun DropdownRoleProfil(
                 }
             }
 
-            // Seluruh kotak bisa diklik untuk membuka dropdown.
-            Spacer(
-                modifier = Modifier
-                    .matchParentSize()
-                    .clickable { expanded = true }
-            )
+            if (enabled) {
+                Spacer(
+                    modifier = Modifier
+                        .matchParentSize()
+                        .clickable { expanded = true }
+                )
+            }
         }
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SkillsetScreen(
     navController: NavController,
-    nimMahasiswa: String,
-    mahasiswaViewModel: MahasiswaViewModel
+    profilingViewModel: ProfilingViewModel,
+    onProfileSaved: () -> Unit = {}
 ) {
-    val mahasiswa by mahasiswaViewModel
-        .getMahasiswaByNim(nimMahasiswa)
-        .collectAsState(initial = null)
+    val uiState by profilingViewModel.uiState.collectAsState()
+    val isLocked = uiState.config?.isLocked == true
+    val isBypass = uiState.config?.isBypass == true || uiState.config?.role2Status == "disabled"
 
-    val scope = rememberCoroutineScope()
+    val role1 = uiState.roles.firstOrNull { it.id == uiState.role1Id }
+    val role2 = if (!isBypass) uiState.roles.firstOrNull { it.id == uiState.role2Id } else null
 
-    val roleUtama = mahasiswa?.roleUtama.orEmpty()
-    val roleKedua = mahasiswa?.roleKedua.orEmpty()
+    var activeSlot by remember(role1?.id, role2?.id) { mutableStateOf(1) }
+    val currentSlot = if (activeSlot == 2 && role2 != null) 2 else 1
+    val activeRole = if (currentSlot == 2) role2 else role1
 
-    var skillTerpilih by remember { mutableStateOf(setOf<String>()) }
-    var sedangMenyimpan by remember { mutableStateOf(false) }
-    var errorMessage by remember { mutableStateOf("") }
+    var showConfirmDialog by remember { mutableStateOf(false) }
+    var showSuccessDialog by remember { mutableStateOf<String?>(null) }
 
-    LaunchedEffect(mahasiswa?.skillset, roleUtama, roleKedua) {
-        val tersimpan = mahasiswa?.skillset.orEmpty()
-
-        skillTerpilih = tersimpan
-            .split("\n")
-            .flatMap { baris ->
-                val bagian = baris.split("||", limit = 2)
-
-                if (bagian.size == 2 && bagian[1].isNotBlank()) {
-                    bagian[1].split("~~").map {
-                        "${bagian[0]}::$it"
-                    }
-                } else {
-                    emptyList()
+    if (showConfirmDialog) {
+        AlertDialog(
+            onDismissRequest = { showConfirmDialog = false },
+            title = { Text("Yakin nihh?", fontWeight = FontWeight.Bold, color = ProfilLabel) },
+            text = {
+                Text("Pastikan data profil, pilihan role, dan skillset kamu sudah sesuai sebelum disimpan.")
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        showConfirmDialog = false
+                        profilingViewModel.submitProfile { eval ->
+                            val roleTag = eval?.recommendedRole?.let {
+                                StudentLogicUtils.roleDisplayTag(it.code, it.name)
+                            }
+                            showSuccessDialog = if (roleTag != null) {
+                                "Rekomendasi awal sistem: $roleTag. Cek tab Hasil Role untuk status tim PAD kamu!"
+                            } else {
+                                "Data profil dan skillset kamu berhasil disimpan."
+                            }
+                            onProfileSaved()
+                        }
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = ProfilBiru)
+                ) {
+                    Text("Simpan!")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showConfirmDialog = false }) {
+                    Text("Batal")
                 }
             }
-            .toSet()
+        )
+    }
+
+    if (showSuccessDialog != null) {
+        AlertDialog(
+            onDismissRequest = {},
+            title = {
+                Text(
+                    text = "Yeay! Profile Kamu Tersimpan",
+                    fontWeight = FontWeight.Bold,
+                    color = ProfilLabel
+                )
+            },
+            text = { Text(showSuccessDialog.orEmpty()) },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        showSuccessDialog = null
+                        navController.navigate("hasil_role") {
+                            popUpTo("dashboard") { saveState = false }
+                            launchSingleTop = true
+                        }
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = ProfilBiru)
+                ) {
+                    Text("Lihat Hasil Role")
+                }
+            }
+        )
     }
 
     Column(
@@ -581,171 +598,227 @@ fun SkillsetScreen(
             .fillMaxSize()
             .background(Color.White)
     ) {
-        SIPADTopAppBar(
-            title = "Skillset Form",
-            onBackClick = { navController.popBackStack() }
+        TopAppBar(
+            title = {
+                Text(
+                    text = "Skillset Form",
+                    color = Color.White,
+                    fontSize = 20.sp,
+                    fontWeight = FontWeight.SemiBold
+                )
+            },
+            navigationIcon = {
+                IconButton(onClick = { navController.popBackStack() }) {
+                    Icon(
+                        Icons.AutoMirrored.Filled.ArrowBack,
+                        contentDescription = "Kembali",
+                        tint = Color.White
+                    )
+                }
+            },
+            colors = TopAppBarDefaults.topAppBarColors(containerColor = ProfilBiru)
         )
 
         Column(
             modifier = Modifier
-                .fillMaxSize()
+                .weight(1f)
+                .fillMaxWidth()
                 .verticalScroll(rememberScrollState())
-                .padding(16.dp)
+                .padding(horizontal = 20.dp, vertical = 20.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
-            Text(
-                text = "Wih! Kerenn kamu pilih role pilihan kamu!",
-                fontWeight = FontWeight.Bold,
-                fontSize = 20.sp,
-                color = warnaBiruTua,
-                textAlign = TextAlign.Center,
-                modifier = Modifier.fillMaxWidth()
-            )
-
-            Spacer(modifier = Modifier.height(24.dp))
-
-            if (mahasiswa == null) {
-                Text("Memuat data mahasiswa...")
-            } else if (roleUtama.isBlank() || roleKedua.isBlank()) {
+            if (activeRole == null) {
                 Text(
-                    text = "Role belum lengkap. Silakan lengkapi Profil terlebih dahulu.",
-                    color = MaterialTheme.colorScheme.error
+                    text = "Role utama belum dipilih. Silakan lengkapi Profil terlebih dahulu.",
+                    color = MaterialTheme.colorScheme.error,
+                    fontSize = 14.sp
                 )
-            } else {
-                // FORM SKILLSET ROLE UTAMA
+                return@Column
+            }
+
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
                 Text(
-                    text = "ROLE UTAMA",
+                    text = "Wih! Kerenn kamu pilih",
                     fontWeight = FontWeight.Bold,
-                    color = warnaBiru
+                    fontSize = 18.sp,
+                    color = ProfilLabel,
+                    textAlign = TextAlign.Center
                 )
-
                 Text(
-                    text = roleUtama,
+                    text = StudentLogicUtils.roleShortLabel(activeRole.code, activeRole.name),
                     fontWeight = FontWeight.Bold,
-                    fontSize = 20.sp,
-                    color = warnaBiruTua
+                    fontSize = 22.sp,
+                    color = ProfilBiru,
+                    textAlign = TextAlign.Center
                 )
+                Text(
+                    text = "sebagai role pilihan kamu!",
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 18.sp,
+                    color = ProfilLabel,
+                    textAlign = TextAlign.Center
+                )
+            }
 
-                daftarSkillUntukRole(roleUtama).forEach { kategori ->
-                    SkillsetGroup(
-                        title = kategori.first,
-                        items = kategori.second,
-                        role = roleUtama,
-                        selectedSkills = skillTerpilih,
-                        onSkillChanged = { skill, checked ->
-                            val key = "$roleUtama::$skill"
-                            skillTerpilih = if (checked) {
-                                skillTerpilih + key
-                            } else {
-                                skillTerpilih - key
-                            }
-                        }
+            if (role2 != null && role1 != null) {
+                val count1 = role1.skills.count { it.id in uiState.selectedSkillIds }
+                val count2 = role2.skills.count { it.id in uiState.selectedSkillIds }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    RoleSwitchButton(
+                        text = "Role 1: ${StudentLogicUtils.roleShortLabel(role1.code, role1.name)} ($count1)",
+                        selected = currentSlot == 1,
+                        onClick = { activeSlot = 1 },
+                        modifier = Modifier.weight(1f)
                     )
-                }
-
-                Spacer(modifier = Modifier.height(28.dp))
-                HorizontalDivider(color = warnaBiruMuda)
-                Spacer(modifier = Modifier.height(24.dp))
-
-                // FORM SKILLSET ROLE KEDUA
-                Text(
-                    text = "ROLE KEDUA",
-                    fontWeight = FontWeight.Bold,
-                    color = warnaBiru
-                )
-
-                Text(
-                    text = roleKedua,
-                    fontWeight = FontWeight.Bold,
-                    fontSize = 20.sp,
-                    color = warnaBiruTua
-                )
-
-                daftarSkillUntukRole(roleKedua).forEach { kategori ->
-                    SkillsetGroup(
-                        title = kategori.first,
-                        items = kategori.second,
-                        role = roleKedua,
-                        selectedSkills = skillTerpilih,
-                        onSkillChanged = { skill, checked ->
-                            val key = "$roleKedua::$skill"
-                            skillTerpilih = if (checked) {
-                                skillTerpilih + key
-                            } else {
-                                skillTerpilih - key
-                            }
-                        }
+                    RoleSwitchButton(
+                        text = "Role 2: ${StudentLogicUtils.roleShortLabel(role2.code, role2.name)} ($count2)",
+                        selected = currentSlot == 2,
+                        onClick = { activeSlot = 2 },
+                        modifier = Modifier.weight(1f)
                     )
                 }
             }
 
-            Spacer(modifier = Modifier.height(24.dp))
+            val skillGroups = remember(activeRole) {
+                StudentLogicUtils.groupRoleSkills(activeRole)
+            }
 
-            if (errorMessage.isNotBlank()) {
+            if (skillGroups.isEmpty()) {
+                Card(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(10.dp),
+                    colors = CardDefaults.cardColors(containerColor = Color.White),
+                    border = BorderStroke(1.dp, ProfilBiru)
+                ) {
+                    Text(
+                        text = "Belum ada item skillset terdaftar untuk role ini.",
+                        color = ProfilMuted,
+                        fontSize = 13.sp,
+                        textAlign = TextAlign.Center,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(20.dp)
+                    )
+                }
+            } else {
+                skillGroups.forEach { group ->
+                    Text(
+                        text = group.title,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 14.sp,
+                        color = ProfilLabel
+                    )
+
+                    Card(
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(12.dp),
+                        colors = CardDefaults.cardColors(containerColor = Color.White),
+                        border = BorderStroke(1.5.dp, ProfilBiru)
+                    ) {
+                        Column(modifier = Modifier.padding(vertical = 4.dp)) {
+                            group.skills.forEachIndexed { idx, skill ->
+                                if (idx > 0) {
+                                    HorizontalDivider(color = Color(0xFFD8E8FC))
+                                }
+                                val checked = skill.id in uiState.selectedSkillIds
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clickable(enabled = !isLocked) {
+                                            profilingViewModel.toggleSkill(skill.id)
+                                        }
+                                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Checkbox(
+                                        checked = checked,
+                                        enabled = !isLocked,
+                                        onCheckedChange = { profilingViewModel.toggleSkill(skill.id) },
+                                        colors = CheckboxDefaults.colors(checkedColor = ProfilBiru)
+                                    )
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text(
+                                        text = skill.name,
+                                        color = ProfilLabel,
+                                        fontSize = 14.sp,
+                                        fontStyle = FontStyle.Italic
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            if (!uiState.errorMessage.isNullOrBlank()) {
                 Text(
-                    text = errorMessage,
-                    color = MaterialTheme.colorScheme.error
+                    text = uiState.errorMessage.orEmpty(),
+                    color = MaterialTheme.colorScheme.error,
+                    fontSize = 13.sp
                 )
+            }
+
+            if (role2 != null && currentSlot == 1) {
+                OutlinedButton(
+                    onClick = { activeSlot = 2 },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(44.dp),
+                    shape = RoundedCornerShape(10.dp),
+                    border = BorderStroke(1.dp, ProfilBiru),
+                    colors = ButtonDefaults.outlinedButtonColors(contentColor = ProfilBiru)
+                ) {
+                    Text(
+                        text = "Lanjut Skill Role 2: ${StudentLogicUtils.roleShortLabel(role2.code, role2.name)}",
+                        fontWeight = FontWeight.SemiBold,
+                        fontSize = 13.sp
+                    )
+                }
             }
 
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(16.dp),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Button(
-                    onClick = {
-                        val data = mahasiswa ?: return@Button
-
-                        val skillUtama = skillTerpilih
-                            .filter { it.startsWith("$roleUtama::") }
-                            .map { it.substringAfter("::") }
-
-                        val skillKedua = skillTerpilih
-                            .filter { it.startsWith("$roleKedua::") }
-                            .map { it.substringAfter("::") }
-
-                        val hasilSkillset = listOf(
-                            "$roleUtama||${skillUtama.joinToString("~~")}",
-                            "$roleKedua||${skillKedua.joinToString("~~")}"
-                        ).joinToString("\n")
-
-                        sedangMenyimpan = true
-
-                        scope.launch {
-                            try {
-                                mahasiswaViewModel.saveMahasiswa(
-                                    data.copy(skillset = hasilSkillset)
-                                )
-                                navController.navigate("hasil_role")
-                            } catch (e: Exception) {
-                                errorMessage = "Gagal menyimpan skillset: ${e.message}"
-                            } finally {
-                                sedangMenyimpan = false
-                            }
-                        }
-                    },
-                    enabled = mahasiswa != null &&
-                            roleUtama.isNotBlank() &&
-                            roleKedua.isNotBlank() &&
-                            !sedangMenyimpan,
+                    onClick = { showConfirmDialog = true },
+                    enabled = !isLocked && !uiState.isSubmitting,
                     modifier = Modifier
                         .weight(1f)
                         .height(50.dp),
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = warnaBiru
-                    ),
-                    shape = RoundedCornerShape(8.dp)
+                    colors = ButtonDefaults.buttonColors(containerColor = ProfilBiru),
+                    shape = RoundedCornerShape(10.dp)
                 ) {
-                    Text(
-                        if (sedangMenyimpan) "Menyimpan..." else "Simpan",
-                        fontSize = 16.sp
-                    )
+                    if (uiState.isSubmitting) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(18.dp),
+                            strokeWidth = 2.dp,
+                            color = Color.White
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text("Menyimpan...", fontSize = 15.sp)
+                    } else {
+                        Text(
+                            text = if (isLocked) "Terkunci" else "Simpan",
+                            fontSize = 15.sp,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
                 }
 
                 TextButton(
-                    onClick = { skillTerpilih = emptySet() }
+                    onClick = { profilingViewModel.clearSkillsForRole(activeRole.id) },
+                    enabled = !isLocked && !uiState.isSubmitting
                 ) {
-                    Text("Clear", color = warnaBiru)
+                    Text("Clear", color = ProfilBiru, fontWeight = FontWeight.SemiBold)
                 }
             }
         }
@@ -753,169 +826,28 @@ fun SkillsetScreen(
 }
 
 @Composable
-fun SkillsetGroup(
-    title: String,
-    items: List<String>,
-    role: String,
-    selectedSkills: Set<String>,
-    onSkillChanged: (String, Boolean) -> Unit
+private fun RoleSwitchButton(
+    text: String,
+    selected: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
 ) {
-    Text(
-        text = title,
-        fontWeight = FontWeight.Bold,
-        color = warnaTeks,
-        modifier = Modifier.padding(top = 16.dp, bottom = 8.dp)
-    )
-
-    Card(
-        modifier = Modifier.fillMaxWidth(),
-        colors = CardDefaults.cardColors(
-            containerColor = Color.White
+    Button(
+        onClick = onClick,
+        modifier = modifier.heightIn(min = 42.dp),
+        shape = RoundedCornerShape(8.dp),
+        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+        colors = ButtonDefaults.buttonColors(
+            containerColor = if (selected) ProfilBiru else Color.White,
+            contentColor = if (selected) Color.White else ProfilLabel
         ),
-        border = BorderStroke(1.dp, warnaBiruMuda),
-        shape = RoundedCornerShape(10.dp)
+        border = if (selected) null else BorderStroke(1.dp, ProfilBorder)
     ) {
-        Column(modifier = Modifier.padding(8.dp)) {
-            items.forEach { item ->
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Checkbox(
-                        checked = selectedSkills.contains("$role::$item"),
-                        onCheckedChange = { checked ->
-                            onSkillChanged(item, checked)
-                        },
-                        colors = CheckboxDefaults.colors(
-                            checkedColor = warnaBiru
-                        )
-                    )
-
-                    Text(
-                        text = item,
-                        color = Color.Gray,
-                        fontSize = 14.sp
-                    )
-                }
-            }
-        }
-    }
-}
-
-private fun daftarSkillUntukRole(
-    role: String
-): List<Pair<String, List<String>>> {
-    return when (role) {
-        "Project Manager" -> listOf(
-            "Project Management" to listOf(
-                "Project Planning & Scheduling",
-                "Work Breakdown Structure (WBS)",
-                "Task & Progress Management",
-                "Risk Management",
-                "Resource Management"
-            ),
-            "Team & Communication" to listOf(
-                "Team Coordination",
-                "Leadership",
-                "Stakeholder Communication",
-                "Conflict Resolution",
-                "Meeting Facilitation"
-            ),
-            "Tools & Documentation" to listOf(
-                "Trello",
-                "Jira",
-                "Notion",
-                "Gantt Chart",
-                "Project Documentation"
-            )
+        Text(
+            text = text,
+            fontSize = 12.sp,
+            fontWeight = FontWeight.SemiBold,
+            textAlign = TextAlign.Center
         )
-
-        "UI/UX Designer" -> listOf(
-            "Tools Design yang akan digunakan?" to listOf(
-                "Figma",
-                "Adobe XD",
-                "ProtoPie / Framer"
-            ),
-            "UI Design skills yang dikuasai?" to listOf(
-                "Design System & Component Library",
-                "Responsive Grid & Auto-layout",
-                "Typography & Color Hierarchy",
-                "Micro-interactions",
-                "Visual Design"
-            ),
-            "UX & Research skills yang dikuasai?" to listOf(
-                "Wireframing & Information Architecture",
-                "User Research & Interview",
-                "Usability Testing",
-                "User Journey Mapping / Persona",
-                "Prototyping"
-            ),
-            "Collaboration & Feasibility skills?" to listOf(
-                "Design Handoff (Dev Mode / Zeplin)",
-                "Pemahaman Dasar HTML/CSS"
-            )
-        )
-
-        "Frontend Developer" -> listOf(
-            "Programming Languages" to listOf(
-                "HTML",
-                "CSS",
-                "JavaScript",
-                "TypeScript"
-            ),
-            "Framework & Libraries" to listOf(
-                "React.js",
-                "Vue.js",
-                "Next.js",
-                "Tailwind CSS",
-                "Bootstrap"
-            ),
-            "Frontend Development Skills" to listOf(
-                "Responsive Web Design",
-                "Component-Based Development",
-                "State Management",
-                "API Integration",
-                "Form Validation",
-                "Web Accessibility"
-            ),
-            "Tools & Collaboration" to listOf(
-                "Git & GitHub",
-                "Browser Developer Tools",
-                "Figma to Code",
-                "Debugging"
-            )
-        )
-
-        "Backend Developer" -> listOf(
-            "Programming Languages" to listOf(
-                "PHP",
-                "Python",
-                "Java",
-                "JavaScript / Node.js"
-            ),
-            "Backend Development" to listOf(
-                "RESTful API Development",
-                "Authentication & Authorization",
-                "CRUD Operations",
-                "Server-Side Validation",
-                "Business Logic Implementation"
-            ),
-            "Database Management" to listOf(
-                "MySQL",
-                "PostgreSQL",
-                "Database Design",
-                "Entity Relationship Diagram (ERD)",
-                "SQL Query & Optimization"
-            ),
-            "Tools & Collaboration" to listOf(
-                "Laravel",
-                "Postman",
-                "Git & GitHub",
-                "API Documentation",
-                "Debugging & Testing"
-            )
-        )
-
-        else -> emptyList()
     }
 }
